@@ -20,6 +20,11 @@
 * Fixed: on a single-product form, a price raised through itemamount was charged but the lower price was recorded in Payment Records.
 * Fixed: an auto responder with no From name set was sent with a blank sender name. It now comes from the site name.
 * Fixed: an apostrophe or quote typed into the payment form was saved with a backslash in front of it, so it showed as O\'Brien in Payment Records and the emailed list.
+* Fixed: a Quick PayPal Payments widget added but never saved showed PHP warnings on the page.
+* Fixed: an order on a form with several products wrote PHP warnings to the debug log.
+* Fixed: on a form with several products, the auto responder's [reference] showed "</br>" between items and the Stripe checkout page showed it in the item name. Each item now has its own line, or is separated by a comma at Stripe.
+* Fixed: the auto responder and payment notification sent when PayPal confirms a payment on a form with several products listed no items. They now list each item and its quantity.
+* Fixed: on PHP 8.4 and later the CSV export logged a deprecation notice, which could appear inside the downloaded file.
 
 = 6.0.6 =
 * Security: improved security

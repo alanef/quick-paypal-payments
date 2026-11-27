@@ -267,3 +267,16 @@ function qpp_selected_payment_rows( $post, $count ) {
 
 	return $selected;
 }
+
+/**
+ * The lines of a stored reference. A form with several products stores one
+ * "name x quantity" line per item, each ended by "</br>"; any other reference
+ * is a single line. Escape each line where it is printed.
+ *
+ * @param mixed $reference Stored reference.
+ *
+ * @return string[]
+ */
+function qpp_reference_lines( $reference ) {
+	return array_values( array_filter( array_map( 'trim', explode( '</br>', (string) $reference ) ), 'strlen' ) );
+}

@@ -2864,7 +2864,8 @@ function qpp_generate_csv() {
             $outstream,
             qpp_csv_row( $headerrow ),
             ',',
-            '"'
+            '"',
+            '\\'
         );
         foreach ( array_reverse( $message ) as $value ) {
             /*
@@ -2945,7 +2946,8 @@ function qpp_generate_csv() {
                 $outstream,
                 qpp_csv_row( $cells ),
                 ',',
-                '"'
+                '"',
+                '\\'
             );
         }
         // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Closing the PHP output stream for a CSV download, not a filesystem write.

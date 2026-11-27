@@ -2048,7 +2048,7 @@ function qpp_verify_form(
         $checkmultiple = false;
         $v['setpay'] = $v['setref'] = true;
         for ($i = 1; $i <= 9; $i++) {
-            if ( $v['qtyproduct' . $i] ) {
+            if ( !empty( $v['qtyproduct' . $i] ) ) {
                 // PayPal is sent whole quantities, so the order is priced on them too.
                 if ( is_scalar( $v['qtyproduct' . $i] ) && preg_match( '/^\\s*\\d+\\s*$/', (string) $v['qtyproduct' . $i] ) ) {
                     $checkmultiple = true;
@@ -2310,6 +2310,7 @@ function qpp_process_values(
         }
     }
     if ( $qpp['use_multiples'] ) {
+        $details = '';
         foreach ( $values['items'] as $k => $item ) {
             if ( $item['quantity'] ) {
                 $details .= $item['item_name'] . ' x ' . $item['quantity'] . '</br>';
@@ -2824,6 +2825,12 @@ class qpp_widget extends WP_Widget {
 
     public function widget( $args, $instance ) {
         extract( $args, EXTR_SKIP );
+        // A widget placed but never saved has no settings yet.
+        $instance = wp_parse_args( (array) $instance, array(
+            'amount' => '',
+            'id'     => '',
+            'form'   => '',
+        ) );
         $id = $instance['id'];
         $amount = $instance['amount'];
         $form = $instance['form'];
@@ -3320,7 +3327,8 @@ function qpp_messagecontent(
         ) : $value['field3'] );
         switch ( $name ) {
             case 'field1':
-                $content .= '<td>' . esc_html( $value['field1'] ) . '</td>';
+                // A form with several products stores one "name x quantity" line per item.
+                $content .= '<td>' . implode( '<br />', array_map( 'esc_html', qpp_reference_lines( $value['field1'] ) ) ) . '</td>';
                 break;
             case 'field2':
                 if ( !$options['use_multiples'] ) {
@@ -3666,9 +3674,17 @@ function qpp_send_confirmation(  $values, $form  ) {
     $details = '<h2>' . esc_html__( 'Order Details:', 'quick-paypal-payments' ) . '</h2>';
     if ( $qpp['use_multiples'] ) {
         $multiple = '<table><tr><th>' . esc_html__( 'Item', 'quick-paypal-payments' ) . '</th><th>' . esc_html__( 'Qty', 'quick-paypal-payments' ) . '</th></tr>';
-        foreach ( $values['items'] as $k => $item ) {
-            if ( $item['quantity'] ) {
-                $multiple .= '<tr><td>' . esc_html( $item['item_name'] ) . '</td><td>' . esc_html( $item['quantity'] ) . '</td></tr>';
+        if ( isset( $values['items'] ) && is_array( $values['items'] ) ) {
+            foreach ( $values['items'] as $k => $item ) {
+                if ( $item['quantity'] ) {
+                    $multiple .= '<tr><td>' . esc_html( $item['item_name'] ) . '</td><td>' . esc_html( $item['quantity'] ) . '</td></tr>';
+                }
+            }
+        } else {
+            // Sent after payment from the stored order, whose reference lists each item as "name x quantity".
+            foreach ( qpp_reference_lines( $values['reference'] ) as $line ) {
+                $at = strrpos( $line, ' x ' );
+                $multiple .= ( false === $at ? '<tr><td colspan="2">' . esc_html( $line ) . '</td></tr>' : '<tr><td>' . esc_html( substr( $line, 0, $at ) ) . '</td><td>' . esc_html( substr( $line, $at + 3 ) ) . '</td></tr>' );
             }
         }
         $multiple .= '</table>';
@@ -3706,7 +3722,7 @@ function qpp_send_confirmation(  $values, $form  ) {
     $content = str_replace( '</p></p>', '</p>', $content );
     $content = str_replace( '[firstname]', esc_html( $values['firstname'] ), $content );
     $content = str_replace( '[name]', esc_html( $values['firstname'] . ' ' . $values['lastname'] ), $content );
-    $content = str_replace( '[reference]', esc_html( $values['reference'] ), $content );
+    $content = str_replace( '[reference]', implode( '<br />', array_map( 'esc_html', qpp_reference_lines( $values['reference'] ) ) ), $content );
     $content = str_replace( '[quantity]', esc_html( $values['quantity'] ), $content );
     $content = str_replace( '[fullamount]', $fullamount, $content );
     $content = str_replace( '[amount]', esc_html( $values['amount'] ), $content );

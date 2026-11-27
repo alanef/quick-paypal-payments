@@ -4,7 +4,7 @@ Tags: paypal button, paypal, paypal payment form, donation, buy now button
 Requires at least: 6.0
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 6.0.7-alpha.1
+Stable tag: 6.0.7-alpha.2
 License: 	GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
