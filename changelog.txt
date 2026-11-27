@@ -1,6 +1,7 @@
 == Changelog ==
-= Unreleased =
+= 6.0.7 =
 * Security: improved security
+* Thanks to Wordfence for a security report through the Wordfence Bug Bounty Program.
 * Changed: the public payments report ([qppreport]) no longer lists email addresses, postal addresses, phone numbers or coupon codes. It still lists each order's reference, quantity, amount and other non-personal columns.
 * Changed: when a form has no thanks or cancel page set, PayPal and Stripe send the buyer back to the page holding the form, without any query string it was opened with, or to the home page if that page is not known.
 * Changed: the payment form refuses an email address unless it is a single valid address, and shows the email field's error.
