@@ -1669,26 +1669,6 @@ class Utilities {
 		return $return;
 	}
 
-	public function reference_type( $work ) {
-		if ( $work['fixedreference'] == 'checked' ) {
-			switch ( $work['refselector'] ) {
-				case 'ignore':
-					return 'text';
-					break;
-				default:
-					$options = explode( ',', $work['label'] );
-					if ( count( $options ) > 1 ) {
-						return 'choice';
-					} else {
-						return 'text';
-					}
-					break;
-			}
-		} else {
-			return 'input';
-		}
-	}
-
 	public function format_amount( $currency, $amount ) {
 		$curr = ( $currency == '' ? 'USD' : $currency );
 		if ( in_array( $currency, array( 'HKD', 'JPY', 'MYR', 'TWD' ) ) ) {

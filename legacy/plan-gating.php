@@ -1,5 +1,4 @@
 <?php
-
 /**
  * Which settings each paid plan unlocks, and how a lower plan sees them.
  *
@@ -10,10 +9,35 @@
  *
  * @package Quick_Paypal_Payments
  */
+
 // Prevent direct access.
-if ( !defined( 'ABSPATH' ) ) {
+if ( ! defined( 'ABSPATH' ) ) {
     exit;
 }
+
+/**
+ * Whether this install runs the paid build on at least the given plan.
+ *
+ * The same answer as is_plan_or_trial__premium_only(), from methods Freemius does
+ * not strip. Code that ships in both builds must ask this way: in the free build
+ * Freemius removes a __premium_only condition and keeps what it guarded, so a
+ * negated check would run its branch unconditionally. False in the free build,
+ * which has no paid code to unlock.
+ *
+ * @param string $plan Plan name.
+ *
+ * @return bool
+ */
+function qpp_has_plan($plan) {
+    /** @var \Freemius $quick_paypal_payments_fs Freemius global object. */
+    global $quick_paypal_payments_fs;
+    if (!isset($quick_paypal_payments_fs) || !is_object($quick_paypal_payments_fs)) {
+        return false;
+    }
+
+    return $quick_paypal_payments_fs->is_premium() && $quick_paypal_payments_fs->is_plan_or_trial($plan);
+}
+
 /**
  * Form options that need a paid plan, keyed by the lowest plan that unlocks them.
  *
@@ -32,49 +56,24 @@ if ( !defined( 'ABSPATH' ) ) {
 function qpp_plan_gated_options() {
     return array(
         'silver'   => array(
-            'usepostage',
-            'postageblurb',
-            'postagepercent',
-            'postagefixed'
+            'usepostage', 'postageblurb', 'postagepercent', 'postagefixed',
         ),
         'gold'     => array(
-            'usecoupon',
-            'couponblurb',
-            'couponbutton',
-            'couponref',
-            'userecurring',
-            'recurringblurb',
-            'recurringhowmany',
-            'every',
-            'Dperiod',
-            'Wperiod',
-            'Mperiod',
-            'Yperiod',
-            'variablerecurring',
-            'use_slider',
-            'sliderlabel',
-            'min',
-            'max',
-            'initial',
-            'step',
+            'usecoupon', 'couponblurb', 'couponbutton', 'couponref',
+            'userecurring', 'recurringblurb', 'recurringhowmany', 'every',
+            'Dperiod', 'Wperiod', 'Mperiod', 'Yperiod', 'variablerecurring',
+            'use_slider', 'sliderlabel', 'min', 'max', 'initial', 'step',
             'fixedreference',
             // fixedamount is free: a form that cannot set a price is a donation
             // box, not a payment form. What stays paid is the powerful part,
             // the comma separated list of prices and the selector that renders
             // it. See qpp_get_stored_options(), which trims a stored list down
             // to its first price below Gold.
-            'minamount',
-            'allow_amount',
-            'combobox',
-            'comboboxword',
-            'comboboxlabel',
-            'inline_amount',
+            'minamount', 'allow_amount',
+            'combobox', 'comboboxword', 'comboboxlabel', 'inline_amount',
         ),
         'platinum' => array(
-            'use_datepicker',
-            'ruse_datepicker',
-            'datepickerlabel',
-            'use_multiples'
+            'use_datepicker', 'ruse_datepicker', 'datepickerlabel', 'use_multiples',
         ),
     );
 }
@@ -145,16 +144,19 @@ function qpp_plan_gated_stripe() {
  *
  * @return array
  */
-function qpp_plan_locked_keys(  $gated  ) {
+function qpp_plan_locked_keys($gated) {
     /** @var \Freemius $quick_paypal_payments_fs Freemius global object. */
     global $quick_paypal_payments_fs;
-    if ( !isset( $quick_paypal_payments_fs ) || !is_object( $quick_paypal_payments_fs ) ) {
+    if (!isset($quick_paypal_payments_fs) || !is_object($quick_paypal_payments_fs)) {
         return array();
     }
     $locked = array();
-    foreach ( $gated as $plan => $keys ) {
-        $locked = array_merge( $locked, $keys );
+    foreach ($gated as $plan => $keys) {
+        if (!qpp_has_plan($plan)) {
+            $locked = array_merge($locked, $keys);
+        }
     }
+
     return $locked;
 }
 
@@ -174,14 +176,15 @@ function qpp_plan_locked_keys(  $gated  ) {
  *
  * @return array
  */
-function qpp_plan_preserved_values(  $option, $id, $gated  ) {
-    $locked = qpp_plan_locked_keys( $gated );
-    if ( empty( $locked ) ) {
+function qpp_plan_preserved_values($option, $id, $gated) {
+    $locked = qpp_plan_locked_keys($gated);
+    if (empty($locked)) {
         return array();
     }
-    $stored = get_option( $option . $id );
-    if ( !is_array( $stored ) ) {
+    $stored = get_option($option.$id);
+    if (!is_array($stored)) {
         return array();
     }
-    return array_intersect_key( $stored, array_flip( $locked ) );
+
+    return array_intersect_key($stored, array_flip($locked));
 }

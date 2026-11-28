@@ -29,10 +29,9 @@ add_filter(
 );
 add_action( 'wp_enqueue_scripts', 'qpp_register_scripts' );
 add_action( 'template_redirect', 'qpp_ipn' );
-require_once __DIR__ . '/ipn-verification.php';
 require_once __DIR__ . '/shortcode-attributes.php';
 require_once __DIR__ . '/shortcode-offer.php';
-require_once __DIR__ . '/recurring-times.php';
+require_once __DIR__ . '/numeric-setting.php';
 require_once __DIR__ . '/form-name.php';
 require_once __DIR__ . '/csv-cell.php';
 require_once __DIR__ . '/captcha.php';
@@ -45,7 +44,14 @@ $qpp_current_custom = '';
 $qpp_attributes = array();
 require_once plugin_dir_path( __FILE__ ) . '/plan-gating.php';
 require_once plugin_dir_path( __FILE__ ) . '/buttons.php';
-require_once plugin_dir_path( __FILE__ ) . '/accounts.php';
+/*
+ * Paid feature code, stripped from the free build by filename. Loaded at plugin
+ * load because is__premium_only() is a property of the build, not the licence,
+ * so it answers correctly before Freemius has settled. Which plan may use each
+ * feature is still decided by plan-gating.php and the guards at each call site
+ * (QPP-90).
+ */
+global $quick_paypal_payments_fs;
 require_once plugin_dir_path( __FILE__ ) . '/paypal-account.php';
 require_once plugin_dir_path( __FILE__ ) . '/payments-admin.php';
 require_once plugin_dir_path( __FILE__ ) . '/free-gold-offer.php';
@@ -73,12 +79,6 @@ require_once plugin_dir_path( __FILE__ ) . '/options.php';
  */
 add_action( 'init', function () {
     global $quick_paypal_payments_fs;
-    return;
-    require_once plugin_dir_path( __FILE__ ) . '/mailchimp/mailchimp.init.php';
-    // Stripped from the free build by filename, so the require has to stay behind
-    // the premium guard or the free build fatals on a missing file.
-    require_once plugin_dir_path( __FILE__ ) . '/stripe__premium_only.php';
-    add_action( 'rest_api_init', 'qpp_stripe_register_routes' );
 }, 5 );
 if ( is_admin() ) {
     require_once plugin_dir_path( __FILE__ ) . '/settings.php';
@@ -95,7 +95,9 @@ function qpp_display_scripts() {
 }
 
 function qpp_register_scripts() {
+    global $quick_paypal_payments_fs;
     $qpp_setup = qpp_get_stored_setup();
+    $qpp_deps = array('jquery', 'wp-api-fetch');
     wp_register_script(
         'paypal_checkout_js',
         "https://www.paypalobjects.com/api/checkout.js",
@@ -106,7 +108,7 @@ function qpp_register_scripts() {
     wp_register_script(
         'qpp_script',
         plugins_url( 'payments.js', __FILE__ ),
-        array('jquery', 'wp-api-fetch'),
+        $qpp_deps,
         qpp_asset_version( __DIR__ . '/payments.js' ),
         true
     );
@@ -139,6 +141,7 @@ function qpp_register_scripts() {
 	@Add function qpp_validate_form
 */
 function qpp_validate_form_callback(  $degrade = false  ) {
+    global $quick_paypal_payments_fs;
     if ( !wp_doing_ajax() ) {
         return;
     }
@@ -153,7 +156,7 @@ function qpp_validate_form_callback(  $degrade = false  ) {
      * See shortcode-attributes.php.
      */
     $sc = qpp_verified_shortcode_attributes( ( isset( $_POST['qpp_sc'] ) ? sanitize_text_field( wp_unslash( $_POST['qpp_sc'] ) ) : '' ) );
-    $combine = isset( $_REQUEST['combine'] ) && 'checked' == $_REQUEST['combine'];
+    $combine = false;
     $itemamount = ( isset( $_REQUEST['itemamount'] ) ? sanitize_text_field( $_REQUEST['itemamount'] ) : 0 );
     $setup = qpp_get_stored_setup();
     $json = new stdClass();
@@ -335,21 +338,9 @@ function qpp_default_merge_v(  $array  ) {
 }
 
 function qpp_reference_type(  $qpp  ) {
-    if ( $qpp['fixedreference'] == 'checked' ) {
-        switch ( $qpp['refselector'] ) {
-            case 'ignore':
-                return 'text';
-                break;
-            default:
-                $options = explode( ',', $qpp['inputreference'] );
-                if ( count( $options ) > 1 ) {
-                    return 'choice';
-                } else {
-                    return 'text';
-                }
-                break;
-        }
-    } else {
+    global $quick_paypal_payments_fs;
+    $qpp_fixedref = false;
+    if ( !$qpp_fixedref ) {
         return 'input';
     }
 }
@@ -383,6 +374,7 @@ function qpp_ensure_currency(  $currency, $form  ) {
 }
 
 function qpp_collect_data(  $form  ) {
+    global $quick_paypal_payments_fs;
     $qpp = qpp_get_stored_options( $form );
     $coupon = qpp_get_stored_coupon( $form );
     $currency = qpp_get_stored_curr();
@@ -427,19 +419,8 @@ function qpp_collect_data(  $form  ) {
     }
     switch ( qpp_reference_type( $qpp ) ) {
         case 'choice':
-            if ( strpos( $qpp['inputreference'], ';' ) ) {
-                $isCombined = true;
-                $explode = explode( ',', $qpp['inputreference'] );
-                $options = [];
-                foreach ( $explode as $k => $v ) {
-                    $new = explode( ';', $v );
-                    $val = (float) qpp_format_amount( $currency[$form], $qpp, $new[1] );
-                    $options[] = [
-                        'name'  => $new[0],
-                        'value' => $val,
-                    ];
-                }
-            } else {
+            $qpp_combine = false;
+            if ( !$qpp_combine ) {
                 $temp = explode( ',', $qpp['inputreference'] );
                 foreach ( $temp as $v ) {
                     $options[] = [
@@ -491,64 +472,16 @@ function qpp_collect_data(  $form  ) {
         if ( $qpp['fixedamount'] == 'checked' ) {
             // Fixed Amount, involves flat fee, dropdown, radio
             $list = explode( ',', $qpp['inputamount'] );
-            if ( count( $list ) > 1 ) {
-                $values = [];
-                $display = [];
-                foreach ( $list as $v ) {
-                    $formatted = qpp_format_amount( $currency[$form], $qpp, $v );
-                    /*
-                     * The float is what the rest of the form compares against, and it
-                     * throws away trailing zeros, so a 9.50 option was offered to the
-                     * customer as "$9.5" and 12.00 as "$12". The formatted string is
-                     * kept alongside it, on the same keys, for display only.
-                     */
-                    $values[] = (float) $formatted;
-                    $display[] = $formatted;
-                }
-                $returning['amount']['values'] = $values;
-                $returning['amount']['display'] = $display;
-                $returning['amount']['type'] = 'choice';
-                if ( isset( $d['amount'] ) ) {
-                    $val = $d['amount'];
-                    // can be a non numeric string 'other'
-                    $returning['amount']['received'] = $val;
-                    /*
-                     * Is the value an acceptable fixed value? Use the configured
-                     * option, never the posted string: a loose match let '0.25e3'
-                     * through as 250, and the posted string was then parsed again
-                     * later as 0.25.
-                     */
-                    $returning['amount']['value'] = (float) $returning['amount']['values'][0];
-                    if ( $val == 'other' && $returning['other']['use'] ) {
-                        $returning['amount']['value'] = $val;
-                    } elseif ( is_numeric( $val ) ) {
-                        foreach ( $returning['amount']['values'] as $option ) {
-                            if ( (float) $val === (float) $option ) {
-                                $returning['amount']['value'] = $option;
-                                break;
-                            }
-                        }
-                    }
-                } else {
-                    $returning['amount']['value'] = $returning['amount']['values'][0];
-                }
-                // Calculate Other
-                if ( $returning['other']['use'] ) {
-                    $returning['other']['caption'] = $qpp['comboboxword'];
-                    $returning['other']['instruction'] = $qpp['comboboxlabel'];
-                    if ( $returning['amount']['value'] == 'other' ) {
-                        $returning['other']['value'] = (float) qpp_format_amount( $currency[$form], $qpp, $d['otheramount'] );
-                        $returning['other']['toggled'] = true;
-                    } else {
-                        $returning['other']['value'] = 0;
-                        $returning['other']['toggled'] = false;
-                    }
-                }
-            } else {
-                // just a fixed value
+            $qpp_pricelist = false;
+            if ( !$qpp_pricelist ) {
+                /*
+                 * Just a fixed value. Where no price list is offered, a list from
+                 * the shortcode charges its first price, the rule the stored
+                 * setting follows, rather than being read as one large number.
+                 */
                 $returning['amount']['values'] = [];
                 $returning['amount']['type'] = 'fixed';
-                $returning['amount']['value'] = (float) qpp_format_amount( $currency[$form], $qpp, $qpp['inputamount'] );
+                $returning['amount']['value'] = (float) qpp_format_amount( $currency[$form], $qpp, trim( $list[0] ) );
             }
         } else {
             // Input amount
@@ -619,6 +552,7 @@ function qpp_formulate_v(
     &$stock = '',
     &$labels = ''
 ) {
+    global $quick_paypal_payments_fs;
     extract( shortcode_atts( array(
         'form'   => '',
         'amount' => '',
@@ -682,9 +616,9 @@ function qpp_formulate_v(
     $v['stock'] = $qpp['stocklabel'];
     $v['cf'] = $qpp['cflabel'];
     $v['otheramount'] = $qpp['comboboxlabel'];
-    $v['couponblurb'] = $qpp['couponblurb'];
+    $v['couponblurb'] = '';
     $v['yourmessage'] = $qpp['messagelabel'];
-    $v['datepicker'] = $qpp['datepickerlabel'];
+    $v['datepicker'] = '';
     $v['coupon'] = false;
     for ($i = 1; $i <= 9; $i++) {
         $v['qtyproduct' . $i] = '0';
@@ -738,7 +672,7 @@ function qpp_formulate_v(
                 $v[$item] = $d[$item];
             }
         }
-        $v['srt'] = qpp_recurring_times( $qpp, $v['srt'] );
+        $v['srt'] = qpp_get_element( $qpp, 'recurringhowmany', '' );
         /*
          * A form with no quantity field sells one. A posted quantity used to be
          * taken anyway, and zero priced the item at nothing, leaving only
@@ -748,64 +682,9 @@ function qpp_formulate_v(
             $v['quantity'] = 1;
         }
     }
-    // This is a soft application of the coupon -- validation happens later
-    if ( isset( $d['qppapply' . $form] ) ) {
-        if ( strlen( qpp_get_element( $v, 'couponblurb' ) ) ) {
-            $couponcode = $v['couponblurb'];
-        }
-    } else {
-        if ( strlen( qpp_get_element( $d, 'couponblurb' ) ) ) {
-            $couponcode = $d['couponblurb'];
-        }
-    }
-    // Validate the coupon
-    if ( isset( $couponcode ) ) {
-        if ( $ticket = qpp_get_coupon( $couponcode, $form ) ) {
-            // Is the coupon expired? An empty count means no limit. Any other
-            // count is a number of uses left, stored as an integer after a use
-            // and as a string by the settings screen.
-            $uses_left = trim( (string) qpp_get_element( $ticket, 'qty' ) );
-            if ( qpp_get_element( $ticket, 'expired' ) || '' !== $uses_left && (int) $uses_left <= 0 ) {
-                $v['couponerror'] = qpp_get_element( $coupon, 'couponexpired' );
-            } else {
-                // There is an available coupon
-                $v['couponapplied'] = 'checked';
-                $v['couponblurb'] = $couponcode;
-                $v['coupon'] = array(
-                    'type'  => $ticket['type'],
-                    'value' => $ticket['value'],
-                    'code'  => $ticket['code'],
-                );
-            }
-            if ( !qpp_get_element( $v, 'couponapplied' ) && !qpp_get_element( $v, 'couponerror' ) ) {
-                $v['couponerror'] = qpp_get_element( $coupon, 'couponerror' );
-            }
-        } else {
-            //invalid
-            $v['couponerror'] = qpp_get_element( $coupon, 'couponerror' );
-        }
-    }
     $v['items'] = array();
-    if ( $qpp['use_multiples'] ) {
-        $multiples = qpp_get_stored_multiples( $form );
-        $pointer = 0;
-        for ($i = 1; $i <= 9; $i++) {
-            $check = $multiples['cost' . $i];
-            if ( isset( $d['qtyproduct' . $i] ) && $d['qtyproduct' . $i] == 'checked' ) {
-                $d['qtyproduct' . $i] = 1;
-            }
-            //converts checked to 1
-            if ( isset( $d['qtyproduct' . $i] ) && $d['qtyproduct' . $i] > 0 ) {
-                $pointer++;
-                $v['items'][] = array(
-                    'item_name' => (string) $multiples['product' . $i],
-                    'amount'    => (float) qpp_format_amount( $currency[$form], $qpp, $check ),
-                    'quantity'  => (int) $d['qtyproduct' . $i],
-                );
-                $total += $check * (int) $d['qtyproduct' . $i];
-            }
-        }
-    } else {
+    $qpp_multiples = false;
+    if ( !$qpp_multiples ) {
         // Check for the otheramount case
         $using = $v['form_data']['amount']['value'];
         if ( $v['form_data']['other']['use'] ) {
@@ -850,6 +729,7 @@ function qpp_get_total(  $a  ) {
 }
 
 function qpp_loop(  $atts, $from_admin_settings = false  ) {
+    global $quick_paypal_payments_fs;
     $qpp_setup = qpp_get_stored_setup();
     if ( !wp_script_is( 'qpp_script', 'registered' ) ) {
         qpp_register_scripts();
@@ -860,7 +740,6 @@ function qpp_loop(  $atts, $from_admin_settings = false  ) {
     // Form styles are printed inline by qpp_head_css(), see qpp_register_scripts().
     add_action( 'wp_head', 'qpp_head_css' );
     wp_enqueue_script( "jquery-effects-core" );
-    wp_enqueue_script( 'jquery-ui-datepicker' );
     // Uses the copy of jquery-ui.css bundled with the plugin; assets must not be loaded from a remote host.
     wp_enqueue_style( 'jquery-style' );
     /*
@@ -930,7 +809,7 @@ function qpp_loop(  $atts, $from_admin_settings = false  ) {
          * own attributes. The posted copy is the buyer's to change.
          */
         $sc = ( is_array( $atts ) ? $atts : array() );
-        $combine = isset( $_REQUEST['combine'] ) && 'checked' == $_REQUEST['combine'];
+        $combine = false;
         $itemamount = ( isset( $_REQUEST['itemamount'] ) ? sanitize_text_field( $_REQUEST['itemamount'] ) : 0 );
         $formerrors = array();
         /*
@@ -964,9 +843,25 @@ function qpp_loop(  $atts, $from_admin_settings = false  ) {
                 $combine,
                 $itemamount
             );
+            // As the ajax submission: a coupon with a use limit is held for this
+            // order, or refused (QPP-89).
+            $qpp_coupon_refusal = '';
             // As the ajax submission: nothing due is never handed to PayPal.
             if ( !(qpp_payment_amount_due( $payment ) > 0) ) {
                 $v['nothingdue'] = esc_html__( 'This coupon covers the whole amount, so there is nothing to pay. Please contact us.', 'quick-paypal-payments' );
+                $formerrors['couponblurb'] = 'error';
+                qpp_display_form(
+                    $v,
+                    $formerrors,
+                    $form,
+                    $atts,
+                    $from_admin_settings
+                );
+            } elseif ( '' !== $qpp_coupon_refusal ) {
+                $v['nothingdue'] = esc_html( $qpp_coupon_refusal );
+                $v['couponerror'] = $qpp_coupon_refusal;
+                $v['couponapplied'] = '';
+                $v['coupon'] = false;
                 $formerrors['couponblurb'] = 'error';
                 qpp_display_form(
                     $v,
@@ -1080,10 +975,6 @@ function qpp_display_form(
         $values['reference'] = qpp_clean_prefill( $prefill['reference'] );
         $values['setref'] = true;
     }
-    if ( isset( $prefill['coupon'] ) ) {
-        $values['couponblurb'] = qpp_clean_prefill( $prefill['coupon'] );
-        $values['couponget'] = true;
-    }
     $qpp_form = qpp_get_stored_setup();
     $error = qpp_get_stored_error( $id );
     $coupon = qpp_get_stored_coupon( $id );
@@ -1109,9 +1000,6 @@ function qpp_display_form(
         }
     }
     $p = $h = '';
-    if ( $qpp['use_slider'] ) {
-        $values['amount'] = $qpp['initial'];
-    }
     $c = qpp_currency( $id );
     $t = ( $id ? $id : 'default' );
     $hd = $style['header-type'];
@@ -1289,41 +1177,30 @@ function qpp_display_form(
                 break;
             case 'field4':
                 if ( !$qpp['use_multiples'] ) {
-                    if ( $qpp['use_slider'] ) {
-                        $content .= '<p style="margin-bottom:0.7em;">' . $qpp['sliderlabel'] . '</p>
-                    <input type="range" id="qppamount' . $t . '" name="amount" min="' . $qpp['min'] . '" max="' . $qpp['max'] . '" value="' . esc_attr( $values['amount'] ) . '" step="' . $qpp['step'] . '" data-rangeslider>
-                    <div class="qpp-slideroutput">
-                    <span class="qpp-sliderleft">' . $qpp['min'] . '</span>
-                    <span class="qpp-slidercenter"><output></output></span>
-                    <span class="qpp-sliderright">' . $qpp['max'] . '</span>
-                    </div><div style="clear: both;"></div>';
-                    } else {
-                        if ( $data['amount']['type'] == 'choice' ) {
-                            $type = $qpp['selector'];
-                            if ( $qpp['selector'] == 'radio' && $qpp['inline_amount'] == 'checked' ) {
-                                $type = 'inline';
-                            }
-                            $content .= '<p class="input">' . $qpp['shortcodeamount'] . '</p>';
-                            $content .= qpp_amount_choice( $type, $data );
-                        } elseif ( $data['amount']['type'] == 'combined' ) {
-                            // do nothing here
-                        } else {
-                            switch ( $data['amount']['type'] ) {
-                                case 'fixed':
-                                    $content .= '<p class="input">' . $qpp['shortcodeamount'] . $c['b'] . qpp_format_amount( $curr, $qpp, $values['aftercoupon'] ) . $c['a'] . '</p><input type="hidden" id="qppamount' . $t . '" name="amount" value="' . esc_attr( $values['amount'] ) . '" />';
-                                    break;
-                                default:
-                                    $required = ( !qpp_get_element( $errors, 'amount', false ) ? ' class="required" ' : '' );
-                                    $content .= qpp_nice_label(
-                                        'amount' . $id,
-                                        'amount',
-                                        'text',
-                                        $qpp['inputamount'],
-                                        $label,
-                                        $required . qpp_get_element( $errors, 'reference' ),
-                                        ( $data['amount']['value'] > 0 ? $data['amount']['value'] : $qpp['inputamount'] )
-                                    );
-                                    break;
+                    $qpp_slider = false;
+                    if ( !$qpp_slider ) {
+                        $qpp_pricelist = false;
+                        if ( !$qpp_pricelist ) {
+                            if ( $data['amount']['type'] == 'combined' ) {
+                                // do nothing here
+                            } else {
+                                switch ( $data['amount']['type'] ) {
+                                    case 'fixed':
+                                        $content .= '<p class="input">' . $qpp['shortcodeamount'] . $c['b'] . qpp_format_amount( $curr, $qpp, $values['aftercoupon'] ) . $c['a'] . '</p><input type="hidden" id="qppamount' . $t . '" name="amount" value="' . esc_attr( $values['amount'] ) . '" />';
+                                        break;
+                                    default:
+                                        $required = ( !qpp_get_element( $errors, 'amount', false ) ? ' class="required" ' : '' );
+                                        $content .= qpp_nice_label(
+                                            'amount' . $id,
+                                            'amount',
+                                            'text',
+                                            $qpp['inputamount'],
+                                            $label,
+                                            $required . qpp_get_element( $errors, 'reference' ),
+                                            ( $data['amount']['value'] > 0 ? $data['amount']['value'] : $qpp['inputamount'] )
+                                        );
+                                        break;
+                                }
                             }
                         }
                     }
@@ -1365,15 +1242,6 @@ function qpp_display_form(
                 }
                 break;
             case 'field6':
-                if ( $qpp['usepostage'] ) {
-                    $content .= '<p class="input" >' . $qpp['postageblurb'] . '</p>';
-                    // @Change
-                    // @Add name='postage_type'
-                    $content .= '<input type="hidden" name="postage_type" value="' . (( htmlentities( $qpp['postagetype'] ) == 'postagepercent' ? 'percent' : 'fixed' )) . '" />';
-                    // @Add name='postage'
-                    $content .= '<input type="hidden" name="postagefixed" value="' . htmlentities( $qpp['postagefixed'] ) . '" /><input type="hidden" name="postagepercent" value="' . htmlentities( $qpp['postagepercent'] ) . '" />';
-                    $content .= '</p>';
-                }
                 break;
             case 'field7':
                 if ( $qpp['useprocess'] ) {
@@ -1398,37 +1266,6 @@ function qpp_display_form(
                 }
                 break;
             case 'field9':
-                $content .= '<input type="hidden" name="couponapplied" value="' . qpp_get_element( $values, 'couponapplied' ) . '" />';
-                if ( $qpp['usecoupon'] && $values['coupon'] ) {
-                    $content .= '<input type="hidden" name="couponblurb" value="' . qpp_esc_visitor_attr( $values['coupon']['code'] ) . '" />';
-                    $content .= '<input type="hidden" name="coupontype" value="' . esc_attr( $values['coupon']['type'] ) . '" />';
-                    $content .= '<input type="hidden" name="couponvalue" value="' . esc_attr( $values['coupon']['value'] ) . '" />';
-                }
-                if ( $qpp['usecoupon'] && qpp_get_element( $values, 'couponapplied' ) != 'checked' ) {
-                    if ( $values['couponerror'] ) {
-                        if ( $values['noproduct'] ) {
-                            $content .= '<p style="color:' . $style['error-colour'] . ';">' . esc_html__( 'No products selected.', 'quick-paypal-payments' ) . '</p>';
-                        } else {
-                            $content .= '<p style="color:' . esc_attr( $style['error-colour'] ) . ';">' . wp_kses_post( $values['couponerror'] ) . '</p>';
-                        }
-                    }
-                    $content .= '<p>' . qpp_get_element( $values, 'couponget' ) . '</p>';
-                    $content .= qpp_nice_label(
-                        'coupon' . $id,
-                        'couponblurb',
-                        'text',
-                        $qpp['couponblurb'],
-                        $label,
-                        '',
-                        $values['couponblurb']
-                    );
-                    //$content .= '<p><input type="text" id="coupon" name="couponblurb" value="' . $values['couponblurb'] . '" rel="' . $values['couponblurb'] . '" onfocus="qppclear(this, \'' . $values['couponblurb'] . '\')" onblur="qpprecall(this, \'' . $values['couponblurb'] . '\')"/></p>
-                    $content .= '<p class="submit">
-                <input type="submit" value="' . $qpp['couponbutton'] . '" id="couponsubmit" name="' . esc_attr( 'qppapply' . $id ) . '" />
-                </p>';
-                } elseif ( $qpp['usecoupon'] && $values['couponapplied'] ) {
-                    $content .= '<div class="coupon"><p>' . $qpp['couponref'] . '</p><div class="coupon-details">&nbsp;</div></div>';
-                }
                 break;
             case 'field10':
                 if ( $qpp['useterms'] ) {
@@ -1453,18 +1290,6 @@ function qpp_display_form(
                 }
                 break;
             case 'field12':
-                if ( $qpp['userecurring'] && !$qpp['use_multiples'] ) {
-                    $recurringperiod = $qpp['recurring'] . 'period';
-                    $content .= '<p>' . $qpp['recurringblurb'] . '<br>';
-                    if ( $qpp['variablerecurring'] ) {
-                        $content .= '<input type="text" style=" ' . $errors['srt'] . 'width:3em;margin-left:5px" id="srt' . $t . '" label="srt" name="srt"  placeholder="' . esc_attr( $values['srt'] ) . '"  /> ' . $qpp['every'] . ' ' . $qpp[$recurringperiod];
-                    } else {
-                        $content .= $qpp['recurringhowmany'] . ' ' . $qpp['every'] . ' ' . $qpp[$recurringperiod];
-                    }
-                    $content .= '</p>';
-                    $checked = 'checked';
-                    $ref = explode( ",", $values['recurring'] ?? '' );
-                }
                 break;
             case 'field13':
                 if ( $qpp['useaddress'] ) {
@@ -1624,7 +1449,8 @@ function qpp_display_form(
     if ( $qpp['paypal-url'] && $qpp['paypal-location'] == 'imagebelow' ) {
         $content .= '<img src="' . esc_url( $qpp['paypal-url'] ) . '" alt="" />';
     }
-    if ( $qpp['usetotals'] || $qpp['use_slider'] || isset( $qpp['combobox'] ) && $qpp['combobox'] == 'checked' ) {
+    $qpp_totals = (bool) $qpp['usetotals'];
+    if ( $qpp_totals ) {
         wp_add_inline_script( 'qpp_script', 'to_totals.push(' . wp_json_encode( '#frmPayment' . $t ) . ');', 'after' );
     }
     $content .= '<div style="clear:both;"></div></div></div>' . "\r\t";
@@ -1767,102 +1593,6 @@ function qpp_kses_forms(  $html  ) {
     return wp_kses( $html, qpp_allowed_html() );
 }
 
-function qpp_coupon_value(  $qpp, $values  ) {
-    $coupon = qpp_calculate_coupon( $qpp, $values );
-    if ( $coupon !== false ) {
-        // coupon is applied to the order...
-        $data = "";
-        $data .= '<p>Coupon Code: ' . $coupon['code'] . '</p>';
-        //$data .= '<p>Coupon Savings: '.$coupon['value'].' ()
-        return '';
-    }
-    // coupon not actually applied yet
-    return '';
-}
-
-function qpp_calculate_coupon(  $qpp, $values  ) {
-    return false;
-}
-
-function qpp_display_multiples(  $id, $values  ) {
-    $multiples = qpp_get_stored_multiples( $id );
-    $content = '';
-    /*
-     * The product list used to appear with no label at all, below the terms
-     * box, so it read as a stray set of rows rather than the thing being
-     * bought. Blank stays blank, for forms that were built around that.
-     */
-    if ( '' !== trim( (string) $multiples['title'] ) ) {
-        $content .= '<p class="qpp-products-title">' . esc_html( $multiples['title'] ) . '</p>';
-    }
-    for ($i = 1; $i <= 9; $i++) {
-        $label = $multiples['shortcode'];
-        $label = str_replace( '[product]', $multiples['product' . $i], $label );
-        $label = str_replace( '[cost]', $multiples['cost' . $i], $label );
-        if ( $multiples['product' . $i] ) {
-            if ( $multiples['use_quantity'] ) {
-                $content .= '<div style="clear:both;"><span class="qpp-p-style" style="float:left;padding:7px 0">' . $label . '</span><span style="float:right;"><input type="text" style="width:4em;text-align:right" name="qtyproduct' . $i . '" id="qtyproduct' . $i . '"  placeholder="' . esc_attr( $values['qtyproduct' . $i] ) . '" /></span></div>';
-            } else {
-                $content .= '<p><input type="checkbox" style="margin:0; padding: 0;width:auto;" name="qtyproduct' . $i . '" value="checked" ' . (( !empty( $values['qtyproduct' . $i] ) ? 'checked' : '' )) . '>&nbsp;' . $label . '</p>';
-            }
-            $content .= '<input type="hidden" name="product' . $i . '" value="' . $multiples['cost' . $i] . '" />';
-        }
-    }
-    $content .= '<div style="clear:both;"></div>';
-    return $content;
-}
-
-function qpp_amount_choice(  $type, $data  ) {
-    $choices = $data['amount']['values'];
-    $shown = ( isset( $data['amount']['display'] ) ? $data['amount']['display'] : array() );
-    $set = $data['amount']['value'];
-    $currency = $data['currency'];
-    $other = $data['other'];
-    $otherinput = '<div id="otheramount">' . '<input type="text" label="' . esc_attr( $other['instruction'] ?? '' ) . '" placeholder="' . esc_attr( $other['instruction'] ?? '' ) . '"  name="otheramount" style="display: none;" />' . '</div>' . '<input type="hidden" name="use_other_amount" value="false" />';
-    $returning = "";
-    if ( $other['use'] ) {
-        $choices[] = 'other';
-    }
-    switch ( $type ) {
-        case 'dropdown':
-            $returning .= '<select name="amount">';
-            foreach ( $choices as $k => $v ) {
-                $display = $currency['b'] . (( isset( $shown[$k] ) ? $shown[$k] : $v )) . $currency['a'];
-                $value = (float) $v;
-                $selected = ( $v == $set || $v == 'other' && $other['toggled'] ? ' selected="selected"' : '' );
-                if ( $v != 'other' ) {
-                    $returning .= '<option value="' . esc_attr( $value ) . '"' . $selected . '>' . esc_html( $display ) . '</option>';
-                } else {
-                    $returning .= '<option value="other"' . $selected . '>' . esc_html( $other['caption'] ) . '</option>';
-                }
-            }
-            $returning .= '</select>';
-            break;
-        default:
-            foreach ( $choices as $k => $v ) {
-                $display = $currency['b'] . (( isset( $shown[$k] ) ? $shown[$k] : $v )) . $currency['a'];
-                $value = (float) $v;
-                $selected = ( $v == $set || $v == 'other' && $other['toggled'] ? ' checked="checked"' : '' );
-                if ( $type != 'inline' ) {
-                    $returning .= '<p>';
-                }
-                if ( $v != 'other' ) {
-                    $returning .= '<label>' . '<input type="radio" style="margin:0; padding: 0; border:none;width:auto;" name="amount" value="' . esc_attr( $value ) . '"' . $selected . '>' . esc_html( $display ) . '</label>';
-                } else {
-                    $returning .= '<label>' . '<input type="radio" style="margin:0; padding: 0; border:none;width:auto;" name="amount" value="other"' . $selected . '>' . esc_html( $other['caption'] ) . '</label>';
-                }
-                if ( $type != 'inline' ) {
-                    $returning .= '</p>';
-                }
-            }
-            break;
-    }
-    if ( $other['use'] ) {
-        $returning .= $otherinput;
-    }
-    return $returning;
-}
-
 function qpp_reference_choice(  $type, $data  ) {
     $choices = $data['reference']['options'];
     $set = $data['reference']['value'];
@@ -1915,24 +1645,20 @@ function qpp_dropdown(
     $blurb,
     $combine = false
 ) {
+    global $quick_paypal_payments_fs;
     $content = '';
     if ( $blurb ) {
         $content = '<p class="payment" >' . $blurb . '</p>';
     }
     $content .= '<select name="' . esc_attr( $name ) . '">';
-    if ( !$combine ) {
+    $qpp_combined = false;
+    if ( !$qpp_combined ) {
         foreach ( $arr as $item ) {
             $selected = '';
             if ( $values[$name] == $item ) {
                 $selected = 'selected';
             }
             $content .= '<option value="' . esc_attr( $item ) . '" ' . $selected . '>' . esc_html( $item ) . '</option>' . "\r\t";
-        }
-    } else {
-        foreach ( $arr as $item ) {
-            $selected = ( strrpos( $values['reference'], $item[0] ) !== false && $values['combine'] != 'initial' ? 'selected' : '' );
-            $content .= '<option value="' . esc_attr( $item[0] . '&' . $item[1] ) . '" ' . $selected . '> ' . esc_html( $item[0] . ' ' . $item[1] ) . '</option>';
-            $selected = '';
         }
     }
     $content .= '</select>' . "\r\t";
@@ -1962,14 +1688,8 @@ function qpp_explode_by_semicolon(  $_  ) {
 }
 
 function qpp_postage(  $qpp, $check, $quantity  ) {
+    global $quick_paypal_payments_fs;
     $packing = '';
-    if ( $qpp['usepostage'] && $qpp['postagepercent'] ) {
-        $percent = preg_replace( '/[^.,0-9]/', '', $qpp['postagepercent'] ) / 100;
-        $packing = $check * $quantity * $percent;
-    }
-    if ( $qpp['usepostage'] && $qpp['postagefixed'] ) {
-        $packing = preg_replace( '/[^.,0-9]/', '', $qpp['postagefixed'] );
-    }
     return $packing;
 }
 
@@ -2007,6 +1727,7 @@ function qpp_verify_form(
     $form,
     $sc
 ) {
+    global $quick_paypal_payments_fs;
     global $qpp_attributes;
     $qpp_attributes[$form] = $sc;
     $data = qpp_collect_data( $form );
@@ -2043,31 +1764,6 @@ function qpp_verify_form(
         }
     }
     $v['yourmessage'] = nl2br( $v['yourmessage'] );
-    if ( $qpp['use_multiples'] ) {
-        $qpp['use_quantity'] = false;
-        $checkmultiple = false;
-        $v['setpay'] = $v['setref'] = true;
-        for ($i = 1; $i <= 9; $i++) {
-            if ( !empty( $v['qtyproduct' . $i] ) ) {
-                // PayPal is sent whole quantities, so the order is priced on them too.
-                if ( is_scalar( $v['qtyproduct' . $i] ) && preg_match( '/^\\s*\\d+\\s*$/', (string) $v['qtyproduct' . $i] ) ) {
-                    $checkmultiple = true;
-                } elseif ( 'checked' === $v['qtyproduct' . $i] ) {
-                    $checkmultiple = true;
-                    $v['qtyproduct' . $i] = 1;
-                } elseif ( empty( $v['qtyproduct' . $i] ) ) {
-                    $checkmultiple = true;
-                    $v['qtyproduct' . $i] = 0;
-                } else {
-                    $checkmultiple = false;
-                    break;
-                }
-            }
-        }
-        if ( !$checkmultiple ) {
-            $errors['multiple'] = 'error';
-        }
-    }
     /*
     	Edit: More precise quantity checking
     */
@@ -2130,9 +1826,6 @@ function qpp_verify_form(
             $currency = qpp_ensure_currency( $currency, $form );
             $errors['amount'] = 'error';
             $minamount = 1.0E-5;
-            if ( isset( $qpp['minamount'] ) && $qpp['minamount'] > 0 ) {
-                $minamount = $qpp['minamount'];
-            }
             switch ( $data['amount']['type'] ) {
                 case 'fixed':
                     if ( $data['amount']['value'] == (float) qpp_format_amount( $currency[$form], $qpp, $data['amount']['value'] ) ) {
@@ -2239,11 +1932,6 @@ function qpp_process_values(
      * handful of observed values, so use WordPress's CSPRNG-backed generator.
      */
     $custom = ( isset( $qpp['custom'] ) && !empty( $qpp['custom'] ) ? $qpp['custom'] : wp_generate_password( 32, false ) );
-    if ( $combine ) {
-        $arr = explode( '&', $values['reference'] );
-        $values['reference'] = $arr[0];
-        $values['amount'] = (float) qpp_format_amount( $currency[$id], $qpp, $arr[1] );
-    }
     /*
      * itemamount may raise the unit price, never lower it. Compare the parsed
      * number: compared raw, PHP 8 ordered a string like 'z0.01' above 250 and
@@ -2258,29 +1946,12 @@ function qpp_process_values(
     }
     $quantity = (float) (( $values['items'][0]['quantity'] < 1 ? '1' : wp_strip_all_tags( $values['items'][0]['quantity'] ) ));
     $percent = $fixedpostage = $percentpostage = 0;
-    if ( $qpp['usepostage'] ) {
-        $postagepercent = qpp_numeric_setting( $qpp['postagepercent'] );
-        if ( null !== $postagepercent ) {
-            $percent = $postagepercent / 100;
-            $percentpostage = round( $amount * $quantity * $percent, 2 );
-        }
-        $postagefixed = qpp_numeric_setting( $qpp['postagefixed'] );
-        if ( null !== $postagefixed ) {
-            $fixedpostage = round( $postagefixed, 2 );
-        }
-    }
     $handling = $percentpostage + $fixedpostage;
     $multiple_handling = 0;
     $multiple_packing = 0;
     $combined_total = qpp_get_total( $values['items'] );
-    if ( $qpp['use_multiples'] ) {
-        if ( $qpp['usepostage'] && $qpp['postagepercent'] ) {
-            $multiple_handling += $combined_total * $percent;
-        }
-        if ( $qpp['usepostage'] && $qpp['postagefixed'] ) {
-            $multiple_handling += $fixedpostage;
-        }
-    } else {
+    $qpp_multiples = false;
+    if ( !$qpp_multiples ) {
         if ( isset( $handling ) ) {
             $multiple_handling = $handling;
         }
@@ -2308,25 +1979,6 @@ function qpp_process_values(
         } else {
             $addr[$item] = $values[$item];
         }
-    }
-    if ( $qpp['use_multiples'] ) {
-        $details = '';
-        foreach ( $values['items'] as $k => $item ) {
-            if ( $item['quantity'] ) {
-                $details .= $item['item_name'] . ' x ' . $item['quantity'] . '</br>';
-            }
-        }
-        $values['reference'] = $details;
-        /*
-        $coupon = qpp_get_stored_coupon($fid);
-        for ($i=1; $i<=$coupon['couponnumber']; $i++) {
-        	if ($values['couponblurb'] == $coupon['code'.$i]) {
-        		$c_array['couponblurb'] = $values['couponblurb'];
-        		if ($coupon['coupontype'.$i] == 'percent'.$i) $c_array['couponrate'] = $coupon['couponpercent'.$i];
-        		if ($coupon['coupontype'.$i] == 'fixed'.$i) $c_array['couponamount'] = $coupon['couponfixed'.$i];
-        	}
-        }
-        */
     }
     // Coupons
     $c_array = array(
@@ -2449,6 +2101,9 @@ function qpp_process_form(
         $itemamount
     );
     $values['amount'] = $payment->totalamount + $payment->handling;
+    // Recomputing draws a new order token. Keep the caller's, which any coupon
+    // use reserved at hand-off is held against (QPP-89).
+    $payment->custom = $custom;
     $qpp_messages = get_option( 'qpp_messages' . $id );
     if ( !is_array( $qpp_messages ) ) {
         $qpp_messages = array();
@@ -2458,14 +2113,12 @@ function qpp_process_form(
         $values['stock'] = '';
     }
     /*
-     * A coupon use is taken when the order is paid: by the IPN listener, by
-     * Stripe, or when the site owner marks it paid. An order that is not stored
-     * can never be settled, so its use is taken now instead.
+     * A coupon use is reserved at hand-off and taken when the order is paid: by
+     * the IPN listener, by Stripe, or when the site owner marks it paid. An order
+     * that is not stored can never be settled, so its reservation is turned into
+     * a use now instead.
      */
     $qpp_store_order = !$qpp_setup['nostore'] || $values['consent'];
-    if ( !$qpp_store_order && isset( $payment->coupon->code ) ) {
-        qpp_check_coupon( $payment->coupon->code, $id );
-    }
     if ( $qpp_store_order ) {
         $A = qpp_payment_amount_due( $payment );
         $qpp_messages[] = array(
@@ -2493,22 +2146,6 @@ function qpp_process_form(
             'field22' => qpp_get_element( $values, 'consent' ),
         );
         update_option( 'qpp_messages' . $id, $qpp_messages, false );
-        /*
-         * Record what this order is actually asking PayPal to charge, so the IPN
-         * listener can verify the amount received against it rather than trusting
-         * the token alone. A recurring form bills the order total each period,
-         * and records the period and number of payments it offered.
-         */
-        qpp_store_ipn_expectation( $payment->custom, array(
-            'gross'     => (float) $A,
-            'currency'  => substr( $currency[$id], 0, 3 ),
-            'receiver'  => $email,
-            'form'      => $id,
-            'recurring' => ( $qpp['userecurring'] ? array(
-                'period3'     => '1 ' . strtoupper( (string) $qpp['recurring'] ),
-                'recur_times' => (string) $qpp['recurringhowmany'],
-            ) : null ),
-        ) );
     }
     if ( $auto['whenconfirm'] == 'aftersubmission' ) {
         qpp_send_confirmation( $values, $id );
@@ -2524,65 +2161,6 @@ function qpp_process_form(
                 $consent = ' [ ' . $qpp['noconsentpaypal'] . ' ]';
             }
         }
-    }
-    /*
-     * Stripe takes over here when the form is set to it. The order row and the
-     * expectation record are already written above, so a Stripe payment is
-     * verified against exactly the same record a PayPal one is.
-     *
-     * qpp_get_stored_stripe() blanks enable below Platinum, so this cannot fire on
-     * a plan without it, and the qpp_stripe_* functions are stripped from the free
-     * build where enable is always empty.
-     *
-     * Recurring forms are not offered to Stripe at all, they go to PayPal. This
-     * plugin bills a fixed number of times and a Checkout Session has no way to
-     * say that: subscription_data[cancel_at] is refused as an unknown parameter,
-     * tested against the live API on 2024-06-20, 2025-03-31.basil and
-     * 2025-08-27.basil in August 2026. Creating the subscription and setting
-     * cancel_at on it afterwards would work, but leaves a window where the second
-     * call fails and a customer is billed open ended. One off payments on the
-     * same site still go to Stripe.
-     */
-    $qpp_stripe = qpp_get_stored_stripe();
-    if ( !$qpp['userecurring'] && 'checked' === $qpp_stripe['enable'] && !empty( $qpp_stripe['secret_key'] ) && function_exists( 'qpp_stripe_create_session' ) && function_exists( 'qpp_stripe_build_session_args' ) ) {
-        $stripe_reference = wp_strip_all_tags( $payment->reference );
-        if ( (int) $payment->quantity > 1 ) {
-            $stripe_reference .= ' (x' . (int) $payment->quantity . ')';
-        }
-        /*
-         * Sent as a single line of the order total rather than unit price times
-         * quantity. Dividing the total, which already carries handling and any
-         * discount, would not divide evenly and Stripe would charge a rounded
-         * figure that does not match the amount recorded for the order.
-         */
-        $stripe_session = qpp_stripe_create_session( qpp_stripe_build_session_args( array(
-            'reference'   => $stripe_reference,
-            'amount'      => (float) $A,
-            'quantity'    => 1,
-            'currency'    => substr( $currency[$id], 0, 3 ),
-            'token'       => $payment->custom,
-            'form_id'     => $id,
-            'email'       => $payment->address->email,
-            'success_url' => ( !empty( $send['thanksurl'] ) ? $send['thanksurl'] : $page_url ),
-            'cancel_url'  => ( !empty( $send['cancelurl'] ) ? $send['cancelurl'] : $page_url ),
-        ) ), $qpp_stripe['secret_key'] );
-        if ( !is_wp_error( $stripe_session ) ) {
-            /*
-             * Recorded rather than acted on. This runs during an ajax request as
-             * well as during a page render, and wp_add_inline_script() cannot reach
-             * a browser that loaded its scripts long ago. Each caller sends the
-             * customer on in the way that works where it is. The link below is the
-             * fallback if neither runs.
-             */
-            global $qpp_stripe_redirect;
-            $qpp_stripe_redirect = $stripe_session['url'];
-            return '<span><h2 id="qpp_reload">' . esc_html( $send['waiting'] ) . '</h2>' . '<p><a href="' . esc_url( $stripe_session['url'] ) . '">' . esc_html__( 'Continue to the secure payment page', 'quick-paypal-payments' ) . '</a></p></span>';
-        }
-        /*
-         * Falls through to PayPal rather than dying. The order is already recorded,
-         * and a Stripe outage should not mean the customer cannot pay at all.
-         */
-        qpp_ipn_reject( 'Stripe session could not be created: ' . $stripe_session->get_error_message(), array() );
     }
     wp_add_inline_script( 'qpp_script', 'document.querySelector("#qpp_reload").scrollIntoView()' );
     /*
@@ -2606,57 +2184,23 @@ function qpp_process_form(
      * A subscription bills one amount each period, so a recurring form with
      * several products is sent as one item at the order total, never as a cart.
      */
-    if ( $qpp['use_multiples'] && !$qpp['userecurring'] ) {
-        $content .= '<input type="hidden" name="upload" value="1">';
-        if ( $payment->coupon->use ) {
-            if ( $payment->coupon->type == 'percent' ) {
-                $content .= '<input type="hidden" name="discount_rate_cart" value="' . esc_attr( $payment->coupon->value ) . '" />';
-            } else {
-                $content .= '<input type="hidden" name="discount_amount_cart" value="' . esc_attr( $payment->coupon->value ) . '" />';
-            }
-        }
-        // Coupons End
-        foreach ( $values['items'] as $k => $item ) {
-            $display_consent = '';
-            if ( 0 == $k ) {
-                $display_consent = $consent;
-            }
-            $content .= '<input type="hidden" name="item_name_' . ((int) $k + 1) . '" value="' . esc_attr( substr( wp_strip_all_tags( $item['item_name'] ), 0, 127 ) . $display_consent ) . '">
-				<input type="hidden" name="amount_' . ((int) $k + 1) . '" value="' . esc_attr( $item['amount'] ) . '">
-				<input type="hidden" name="quantity_' . ((int) $k + 1) . '" value="' . esc_attr( $item['quantity'] ) . '">';
-        }
-    } else {
+    $qpp_multiples = false;
+    if ( !$qpp_multiples ) {
         $content .= '<input type="hidden" name="item_name" value="' . esc_attr( substr( trim( wp_strip_all_tags( preg_replace( '#\\s*</?br\\s*/?>\\s*#i', '; ', $payment->reference ) ), '; ' ), 0, 127 ) . $consent ) . '"/>';
     }
     $ipn_listener = ( $ipn['listener'] ? $ipn['listener'] : $ipn['default'] );
     if ( 'checked' === $ipn['ipn'] ) {
         $content .= '<input type="hidden" name="notify_url" value="' . esc_url( $ipn_listener ) . '">';
     }
-    if ( $qpp['userecurring'] ) {
-        $content .= '<input type="hidden" name="cmd" value="_xclick-subscriptions">';
-    } elseif ( $qpp['use_multiples'] ) {
-        $content .= '<input type="hidden" name="cmd" value="_cart">';
-    } elseif ( isset( $send['donate'] ) && $send['donate'] ) {
-        $content .= '<input type="hidden" name="cmd" value="_donations">';
-    } else {
-        $content .= '<input type="hidden" name="cmd" value="_xclick">';
-    }
+    $qpp_cmd = '_xclick';
+    $content .= '<input type="hidden" name="cmd" value="' . esc_attr( $qpp_cmd ) . '">';
     if ( $qpp['use_stock'] ) {
         $content .= '<input type="hidden" name="item_number" value="' . esc_attr( substr( wp_strip_all_tags( $values['stock'] ), 0, 127 ) ) . '">';
     }
     $multi_p_s = '';
     $multi_p_h = '';
-    if ( $qpp['use_multiples'] ) {
-        $multi_p_s = '_1';
-        $multi_p_h = '_cart';
-    }
-    if ( $qpp['userecurring'] ) {
-        $content .= '<input type="hidden" name="a3" value="' . esc_attr( round( (float) qpp_payment_amount_due( $payment ), 2 ) ) . '">
-        <input type="hidden" name="p3" value="1">
-        <input type="hidden" name="t3" value="' . esc_attr( $qpp['recurring'] ) . '">
-        <input type="hidden" name="src" value="1">
-        <input type="hidden" name="srt" value="' . esc_attr( $qpp['recurringhowmany'] ) . '">';
-    } else {
+    $qpp_recurring = false;
+    if ( !$qpp_recurring ) {
         if ( !$qpp['use_multiples'] ) {
             $content .= '<input type="hidden" name="quantity" value="' . esc_attr( $payment->quantity ) . '">
 			<input type="hidden" name="amount" value="' . esc_attr( $payment->cost ) . '">';
@@ -2675,9 +2219,8 @@ function qpp_process_form(
             $content .= '<input type="hidden" name="on0" value="' . esc_attr( substr( wp_strip_all_tags( $qpp['optionlabel'] ), 0, 64 ) ) . '" />
             <input type="hidden" name="os0" value="' . esc_attr( substr( wp_strip_all_tags( $values['option1'] ), 0, 64 ) ) . '" />';
         }
-        if ( $qpp['usepostage'] ) {
-            $content .= '<input type="hidden" name="handling' . $multi_p_h . '" value="' . esc_attr( $payment->handling ) . '">';
-        } else {
+        $qpp_postage = false;
+        if ( !$qpp_postage ) {
             $content .= '<input type="hidden" name="handling' . $multi_p_h . '" value="0.00">';
         }
     }
@@ -2707,9 +2250,6 @@ function qpp_process_form(
     $content .= '</form>';
     if ( defined( 'QPP_PAYPAL_DEBUG' ) && QPP_PAYPAL_DEBUG ) {
         //  echo 'DEBUG';
-    }
-    if ( qpp_should_create_user( $send, 'aftersubmission' ) ) {
-        qpp_create_user( $values, $send );
     }
     if ( isset( $ipn['ipn'] ) && $ipn['ipn'] == 'checked' ) {
         global $qpp_current_custom;
@@ -2940,6 +2480,7 @@ class qpp_widget extends WP_Widget {
 }
 
 function qpp_generate_css() {
+    global $quick_paypal_payments_fs;
     $qpp_form = qpp_get_stored_setup();
     $arr = explode( ",", $qpp_form['alternative'] );
     $handle = $code = $font = $inputfont = $selectfont = $submitfont = $bg = $header = false;
@@ -3019,13 +2560,8 @@ function qpp_generate_css() {
         if ( $style['corners'] == 'theme' ) {
             $corners = '';
         }
-        if ( $settings['use_slider'] ) {
-            $handle = (float) $style['slider-thickness'] + 1;
-            $slider = '.qpp-style' . $id . ' div.rangeslider, .qpp-style' . $id . ' div.rangeslider__fill {height: ' . $style['slider-thickness'] . 'em;background: ' . $style['slider-background'] . ';}
-.qpp-style' . $id . ' div.rangeslider__fill {background: ' . $style['slider-revealed'] . ';}
-.qpp-style' . $id . ' div.rangeslider__handle {background: ' . $style['handle-background'] . ';border: 1px solid ' . $style['handle-border'] . ';width: ' . $handle . 'em;height: ' . $handle . 'em;position: absolute;top: -0.5em;-webkit-border-radius:' . $style['handle-colours'] . '%;-moz-border-radius:' . $style['handle-corners'] . '%;-ms-border-radius:' . $style['handle-corners'] . '%;-o-border-radius:' . $style['handle-corners'] . '%;border-radius:' . $style['handle-corners'] . '%;}
-.qpp-style' . $id . ' div.qpp-slideroutput{font-size:' . $style['output-size'] . ';color:' . $style['output-colour'] . ';}';
-        } else {
+        $qpp_slider = false;
+        if ( !$qpp_slider ) {
             $slider = '';
         }
         $code .= ".qpp-style" . $id . " {width:" . $width . ";max-width:100%; }" . $border . $corners . $header . $paragraph . $input . $required . $background . $submitbutton . $submithover . $couponbutton . $slider;
@@ -3077,6 +2613,7 @@ function qpp_report(  $atts  ) {
  * @return string
  */
 function qpp_messagetable(  $id, $email, $context = 'admin'  ) {
+    global $quick_paypal_payments_fs;
     if ( $email ) {
         $context = 'email';
     }
@@ -3114,9 +2651,6 @@ function qpp_messagetable(  $id, $email, $context = 'admin'  ) {
     if ( $options['fixedamount'] ) {
         $options['inputamount'] = ( $options['shortcodeamount'] ? $options['shortcodeamount'] : esc_html__( 'Amount', 'quick-paypal-payments' ) );
     }
-    if ( $options['fixedreference'] ) {
-        $options['inputreference'] = ( $options['shortcodereference'] ? $options['shortcodereference'] : esc_html__( 'Reference', 'quick-paypal-payments' ) );
-    }
     if ( !$email ) {
         $dashboard = '<div class="wrap"><div id="qpp-widget">';
     } else {
@@ -3153,9 +2687,6 @@ function qpp_messagetable(  $id, $email, $context = 'admin'  ) {
                 }
                 break;
             case 'field6':
-                if ( $options['usecoupon'] && !$public ) {
-                    $dashboard .= '<th>' . esc_html( $options['couponblurb'] ) . '</th>';
-                }
                 break;
             case 'field8':
                 if ( !$public && ($options['useemail'] || $address['email']) ) {
@@ -3168,9 +2699,6 @@ function qpp_messagetable(  $id, $email, $context = 'admin'  ) {
                 }
                 break;
             case 'field18':
-                if ( $options['use_datepicker'] ) {
-                    $dashboard .= '<th>' . esc_html( $options['datepickerlabel'] ) . '</th>';
-                }
                 break;
             case 'field21':
                 if ( $options['use_cf'] ) {
@@ -3270,10 +2798,12 @@ function qpp_messagetable(  $id, $email, $context = 'admin'  ) {
     $coups = '';
     for ($i = 1; $i <= $coupon['couponnumber']; $i++) {
         if ( isset( $coupon['qty' . $i] ) && !empty( $coupon['code' . $i] ) ) {
-            if ( $coupon['qty' . $i] === '' ) {
-                $coups .= '<p>' . esc_html( $coupon['code' . $i] ) . ' - unlimited</p>';
-            } elseif ( $coupon['qty' . $i] === '0' ) {
+            // A use taken stores the count as an integer, and a coupon used up
+            // before 6.1.0 kept an empty count marked expired (QPP-89).
+            if ( !empty( $coupon['expired' . $i] ) || '0' === (string) $coupon['qty' . $i] ) {
                 $coups .= '<p>' . esc_html( $coupon['code' . $i] ) . ' - expired</p>';
+            } elseif ( $coupon['qty' . $i] === '' ) {
+                $coups .= '<p>' . esc_html( $coupon['code' . $i] ) . ' - unlimited</p>';
             } else {
                 $coups .= '<p>' . esc_html( $coupon['code' . $i] . ' - ' . $coupon['qty' . $i] ) . '</p>';
             }
@@ -3298,6 +2828,7 @@ function qpp_messagecontent(
     $email,
     $context = 'admin'
 ) {
+    global $quick_paypal_payments_fs;
     $qpp_setup = qpp_get_stored_setup();
     $qpp_ipn = qpp_get_stored_ipn();
     if ( $value['field18'] == 'Paid' && $messageoptions['hidepaid'] ) {
@@ -3355,12 +2886,6 @@ function qpp_messagecontent(
                 }
                 break;
             case 'field6':
-                if ( $options['usecoupon'] && !$public ) {
-                    if ( $options['couponblurb'] == $value['field6'] ) {
-                        $value['field6'] = '';
-                    }
-                    $content .= '<td>' . esc_html( $value['field6'] ) . '</td>';
-                }
                 break;
             case 'field8':
                 if ( !$public && ($options['useemail'] || $address['email']) ) {
@@ -3381,12 +2906,6 @@ function qpp_messagecontent(
                 }
                 break;
             case 'field18':
-                if ( $options['use_datepicker'] ) {
-                    if ( $options['datepickerlabel'] == $value['field20'] ) {
-                        $value['field20'] = '';
-                    }
-                    $content .= '<td>' . esc_html( $value['field20'] ) . '</td>';
-                }
                 break;
             case 'field21':
                 if ( $options['use_cf'] ) {
@@ -3459,181 +2978,10 @@ function qpp_ipn() {
      */
     /** @var \Freemius $quick_paypal_payments_fs Freemius global object. */
     global $quick_paypal_payments_fs;
-    return;
-    $qpp_setup = qpp_get_stored_setup();
-    $qpp_ipn = qpp_get_stored_ipn();
-    $qpp_setup['disable_error'] = false;
-    $raw_post_data = qpp_get_raw_ipn_payload();
-    $raw_post_array = explode( '&', $raw_post_data );
-    // Nothing from the payload is logged until PayPal has verified it.
-    qpp_ipn_log( 'Incoming IPN' );
-    $myPost = array();
-    foreach ( $raw_post_array as $keyval ) {
-        $keyval = explode( '=', $keyval );
-        if ( count( $keyval ) == 2 ) {
-            $myPost[$keyval[0]] = urldecode( $keyval[1] );
-        }
-    }
-    // see https://developer.paypal.com/docs/ipn/integration-guide/ht-ipn/#do-it
-    $req = 'cmd=_notify-validate';
-    foreach ( $myPost as $key => $value ) {
-        $value = urlencode( $value );
-        $req .= "&{$key}={$value}";
-    }
-    if ( $qpp_setup['sandbox'] ) {
-        $paypal_url = 'https://ipnpb.sandbox.paypal.com/cgi-bin/webscr';
-    } else {
-        $paypal_url = "https://ipnpb.paypal.com/cgi-bin/webscr";
-    }
-    $response = wp_remote_post( $paypal_url, array(
-        'timeout' => 30,
-        'body'    => $req,
-    ) );
-    if ( is_wp_error( $response ) || 200 != wp_remote_retrieve_response_code( $response ) ) {
-        qpp_ipn_log( "Can't connect to PayPal to validate the IPN" );
-        return;
-    }
-    $status = wp_remote_retrieve_body( $response );
-    qpp_ipn_log( 'PayPal answered: ' . qpp_ipn_log_value( $status ) );
-    /*
-     * A VERIFIED response only tells us the message genuinely came from PayPal.
-     * It says nothing about who was paid, how much, or whether the payment
-     * completed, so no order is marked paid until qpp_verify_ipn_payment() has
-     * checked all of that against what the order asked for.
-     */
-    if ( 'VERIFIED' == $status ) {
-        $custom = ( isset( $myPost['custom'] ) ? sanitize_text_field( $myPost['custom'] ) : '' );
-        if ( '' === $custom ) {
-            qpp_ipn_reject( 'no custom token in IPN payload', $myPost );
-            return;
-        }
-        if ( qpp_is_paid_marker( $custom ) ) {
-            qpp_ipn_reject( 'custom token is not an order token', $myPost );
-            return;
-        }
-        // Refuse a transaction we have already acted on, so an IPN cannot be replayed.
-        $txn_id = ( isset( $myPost['txn_id'] ) ? sanitize_text_field( $myPost['txn_id'] ) : '' );
-        if ( '' !== $txn_id && qpp_ipn_txn_seen( $txn_id ) ) {
-            qpp_ipn_reject( 'transaction ' . $txn_id . ' has already been processed', $myPost );
-            return;
-        }
-        $arr = explode( ",", $qpp_setup['alternative'] );
-        foreach ( $arr as $item ) {
-            $message = get_option( 'qpp_messages' . $item );
-            if ( $message === false ) {
-                continue;
-            }
-            $count = count( $message );
-            for ($i = 0; $i <= $count; $i++) {
-                if ( isset( $message[$i]['field18'] ) && $message[$i]['field18'] === $custom && !qpp_order_is_paid( $message[$i] ) ) {
-                    $expected = qpp_get_ipn_expectation( $custom, $message[$i], $item );
-                    $verified = qpp_verify_ipn_payment( $myPost, $expected );
-                    if ( true !== $verified ) {
-                        /*
-                         * Fail closed. The order stays pending and no confirmation
-                         * is sent, so an underpaid or misdirected payment never
-                         * triggers fulfilment.
-                         */
-                        qpp_ipn_reject( $verified, $myPost );
-                        continue;
-                    }
-                    /*
-                     * One settlement per order. A second delivery arriving while
-                     * this one runs finds the lock held and settles nothing; one
-                     * arriving after finds the row already paid.
-                     */
-                    if ( !qpp_ipn_acquire_settlement_lock( $custom ) ) {
-                        qpp_ipn_reject( 'order is already being settled', $myPost );
-                        continue;
-                    }
-                    try {
-                        wp_cache_delete( 'qpp_messages' . $item, 'options' );
-                        $message = get_option( 'qpp_messages' . $item );
-                        $i = ( is_array( $message ) ? qpp_find_unpaid_order( $message, $custom ) : false );
-                        if ( false === $i ) {
-                            qpp_ipn_reject( 'order was settled by another request', $myPost );
-                            break;
-                        }
-                        if ( '' !== $txn_id ) {
-                            qpp_ipn_record_txn( $txn_id );
-                        }
-                        qpp_clear_ipn_expectation( $custom );
-                        $message[$i] = qpp_settle_order( $message[$i], 'ipn' );
-                        $auto = qpp_get_stored_autoresponder( $item );
-                        if ( qpp_should_create_user( qpp_get_stored_send( $item ), 'afterpayment' ) ) {
-                            qpp_create_user( qpp_order_row_to_values( $message[$i] ), qpp_get_stored_send( $item ) );
-                        }
-                        qpp_ipn_log( 'Order settled: ' . qpp_ipn_log_summary( $myPost ) );
-                        $send = qpp_get_stored_send( $item );
-                        qpp_check_coupon( $message[$i]['field6'], $item );
-                        if ( $auto['enable'] && $message[$i]['field8'] && $auto['whenconfirm'] == 'afterpayment' ) {
-                            $values = qpp_order_row_to_values( $message[$i] );
-                            qpp_ipn_log( 'Sending the auto responder' );
-                            qpp_send_confirmation( $values, $item );
-                        }
-                        if ( $qpp_ipn['deleterecord'] ) {
-                            unset($message[$i]);
-                            $message = array_values( $message );
-                        }
-                        update_option( 'qpp_messages' . $item, $message, false );
-                    } finally {
-                        qpp_ipn_release_settlement_lock( $custom );
-                    }
-                    // A token belongs to one order, and the rows above were re-read.
-                    break;
-                }
-            }
-        }
-        qpp_ipn_log( 'Verified IPN: ' . qpp_ipn_log_summary( $myPost ) );
-    } else {
-        qpp_ipn_log( 'PayPal did not verify the IPN' );
-    }
-}
-
-function qpp_get_coupon(  $couponcode, $id  ) {
-    $coupon = qpp_get_stored_coupon( $id );
-    $couponcode = trim( $couponcode );
-    if ( $couponcode == '' ) {
-        return false;
-    }
-    for ($i = 1; $i <= $coupon['couponnumber']; $i++) {
-        if ( isset( $coupon['code' . $i] ) && $couponcode == $coupon['code' . $i] ) {
-            $r = array(
-                'id'      => $i,
-                'code'    => $coupon['code' . $i],
-                'qty'     => $coupon['qty' . $i],
-                'expired' => $coupon['expired' . $i],
-                'fixed'   => $coupon['couponfixed' . $i],
-                'percent' => $coupon['couponpercent' . $i],
-                'type'    => preg_replace( '/([0-9]+)/', '', $coupon['coupontype' . $i] ),
-            );
-            $r['value'] = (float) str_replace( '%', '', $r[$r['type']] );
-            return $r;
-        }
-    }
-    return false;
-}
-
-function qpp_check_coupon(  $couponcode, $id  ) {
-    $coupon = qpp_get_stored_coupon( $id );
-    $c = qpp_get_coupon( $couponcode, $id );
-    // qpp_get_coupon() returns false when the code is empty or unrecognised,
-    // which is the normal case for an order placed without a coupon.
-    if ( !is_array( $c ) || !isset( $c['qty'] ) || '' === trim( $c['qty'] ) ) {
-        return;
-    }
-    $c['qty'] = (int) $c['qty'];
-    if ( $c['qty'] > 0 ) {
-        $coupon['qty' . $c['id']]--;
-    }
-    if ( $c['qty'] <= 0 ) {
-        $coupon['qty' . $c['id']] = '';
-        $coupon['expired' . $c['id']] = true;
-    }
-    update_option( 'qpp_coupon' . $id, $coupon );
 }
 
 function qpp_send_confirmation(  $values, $form  ) {
+    global $quick_paypal_payments_fs;
     $qpp_setup = qpp_get_stored_setup();
     $qpp = qpp_get_stored_options( $form );
     $address = qpp_get_stored_address( $form );
@@ -3667,29 +3015,13 @@ function qpp_send_confirmation(  $values, $form  ) {
     $fullamount = $c['b'] . $values['amount'] . $c['a'];
     $headers = "From: {$auto['fromname']} <{$auto['fromemail']}>\r\n" . "Content-Type: text/html; charset=\"utf-8\"\r\n";
     $subject = $auto['subject'];
-    $ref = ( $qpp['fixedreference'] && $qpp['shortcodereference'] ? $qpp['shortcodereference'] : $qpp['inputreference'] );
+    $ref = $qpp['inputreference'];
     $amt = ( $qpp['shortcodeamount'] && $qpp['fixedamount'] ? $qpp['shortcodeamount'] : $qpp['totalsblurb'] . ' ' );
     $rcolon = ( strpos( $ref, ':' ) ? '' : ': ' );
     $acolon = ( strpos( $amt, ':' ) ? '' : ': ' );
     $details = '<h2>' . esc_html__( 'Order Details:', 'quick-paypal-payments' ) . '</h2>';
-    if ( $qpp['use_multiples'] ) {
-        $multiple = '<table><tr><th>' . esc_html__( 'Item', 'quick-paypal-payments' ) . '</th><th>' . esc_html__( 'Qty', 'quick-paypal-payments' ) . '</th></tr>';
-        if ( isset( $values['items'] ) && is_array( $values['items'] ) ) {
-            foreach ( $values['items'] as $k => $item ) {
-                if ( $item['quantity'] ) {
-                    $multiple .= '<tr><td>' . esc_html( $item['item_name'] ) . '</td><td>' . esc_html( $item['quantity'] ) . '</td></tr>';
-                }
-            }
-        } else {
-            // Sent after payment from the stored order, whose reference lists each item as "name x quantity".
-            foreach ( qpp_reference_lines( $values['reference'] ) as $line ) {
-                $at = strrpos( $line, ' x ' );
-                $multiple .= ( false === $at ? '<tr><td colspan="2">' . esc_html( $line ) . '</td></tr>' : '<tr><td>' . esc_html( substr( $line, 0, $at ) ) . '</td><td>' . esc_html( substr( $line, $at + 3 ) ) . '</td></tr>' );
-            }
-        }
-        $multiple .= '</table>';
-        $details .= $multiple;
-    } else {
+    $qpp_multiples = false;
+    if ( !$qpp_multiples ) {
         $details .= '<p>' . $ref . $rcolon . esc_html( $values['reference'] ) . '</p>
         <p>' . $qpp['quantitylabel'] . ': ' . esc_html( $values['quantity'] );
         if ( $values['quantity'] > 1 ) {
@@ -3713,36 +3045,6 @@ function qpp_send_confirmation(  $values, $form  ) {
     $details .= '<p>' . $amt . $acolon . $fullamount . '</p>';
     if ( $qpp['use_message'] && $qpp['messagelabel'] != $values['yourmessage'] ) {
         $details .= '<p>' . $qpp['messagelabel'] . ': ' . wp_strip_all_tags( $values['yourmessage'] ) . '</p>';
-    }
-    if ( $qpp['use_datepicker'] ) {
-        $details .= '<p>' . $qpp['datepickerlabel'] . ': ' . wp_strip_all_tags( $values['datepicker'] ) . '</p>';
-    }
-    $content = '<p>' . $auto['message'] . '</p>';
-    $content = str_replace( '<p><p>', '<p>', $content );
-    $content = str_replace( '</p></p>', '</p>', $content );
-    $content = str_replace( '[firstname]', esc_html( $values['firstname'] ), $content );
-    $content = str_replace( '[name]', esc_html( $values['firstname'] . ' ' . $values['lastname'] ), $content );
-    $content = str_replace( '[reference]', implode( '<br />', array_map( 'esc_html', qpp_reference_lines( $values['reference'] ) ) ), $content );
-    $content = str_replace( '[quantity]', esc_html( $values['quantity'] ), $content );
-    $content = str_replace( '[fullamount]', $fullamount, $content );
-    $content = str_replace( '[amount]', esc_html( $values['amount'] ), $content );
-    $content = str_replace( '[stock]', esc_html( $values['stock'] ), $content );
-    $content = str_replace( '[option]', esc_html( $values['option1'] ), $content );
-    $content = str_replace( '[details]', $details, $content );
-    if ( isset( $multiple ) ) {
-        $content = str_replace( '[multiple]', $multiple, $content );
-    }
-    if ( $auto['paymentdetails'] ) {
-        $content .= $details;
-    }
-    if ( $auto['enable'] && qpp_valid_buyer_email( $values['email'] ) ) {
-        qpp_wp_mail(
-            'Auto Responder',
-            qpp_valid_buyer_email( $values['email'] ),
-            $subject,
-            '<html>' . $content . '</html>',
-            $headers
-        );
     }
     if ( isset( $send['confirmmessage'] ) && $send['confirmmessage'] ) {
         $subject = esc_html__( 'Payment Notification', 'quick-paypal-payments' );
@@ -3774,17 +3076,10 @@ function qpp_send_confirmation(  $values, $form  ) {
 }
 
 function qpp_total_amount(  $currency, $qpp, $values  ) {
+    global $quick_paypal_payments_fs;
     $check = qpp_format_amount( $currency, $qpp, $values['amount'] );
     $quantity = ( $values['quantity'] < 1 ? '1' : wp_strip_all_tags( $values['quantity'] ) );
-    if ( $qpp['usepostage'] && $qpp['postagetype'] == 'postagepercent' ) {
-        $percent = preg_replace( '/[^.,0-9]/', '', $qpp['postagepercent'] ) / 100;
-        $packing = $check * $quantity * $percent;
-        $packing = (float) qpp_format_amount( $currency, $qpp, $packing );
-    }
-    if ( $qpp['usepostage'] && $qpp['postagetype'] == 'postagefixed' ) {
-        $packing = preg_replace( '/[^.,0-9]/', '', $qpp['postagefixed'] );
-        $packing = (float) qpp_format_amount( $currency, $qpp, $packing );
-    }
+    $packing = 0;
     $amounttopay = $check * $quantity + $packing;
     return $amounttopay;
 }
@@ -3807,24 +3102,6 @@ function qpp_valid_buyer_email(  $email  ) {
     return $email;
 }
 
-function qpp_create_user(  $values, $send = array()  ) {
-    // Called with whatever the payment path had to hand, so take neither key
-    // on trust. Both are checked for truth below anyway.
-    $user_name = qpp_get_element( $values, 'firstname' );
-    $user_email = qpp_valid_buyer_email( qpp_get_element( $values, 'email' ) );
-    $user_id = username_exists( $user_name );
-    if ( !$user_id and email_exists( $user_email ) == false and $user_name and $user_email ) {
-        $password = wp_generate_password( $length = 12, $include_standard_special_chars = false );
-        $user_id = wp_create_user( $user_name, $password, $user_email );
-        wp_update_user( array(
-            'ID'   => $user_id,
-            'role' => qpp_creatable_role( qpp_get_element( $send, 'createuserrole', 'subscriber' ) ),
-        ) );
-        // Second parameter is deprecated; the notify target is the third.
-        wp_new_user_notification( $user_id, null, 'both' );
-    }
-}
-
 function qpp_start_transaction(
     &$paypal,
     $currency,
@@ -3833,6 +3110,7 @@ function qpp_start_transaction(
     $form,
     $payment
 ) {
+    global $quick_paypal_payments_fs;
     /*
     	Use GET Variables
     */
@@ -3916,10 +3194,6 @@ function qpp_start_transaction(
     */
     $postage = 0;
     $processing = 0;
-    if ( $qpp['usepostage'] ) {
-        $postage = (float) $payment->handling;
-        $order->setAttribute( 'SHIPPINGAMT', $postage );
-    }
     /*
     	Add IPN code and put this transaction into the MESSAGES table
     */
@@ -3952,6 +3226,7 @@ function qpp_nice_label(
     $error,
     $value
 ) {
+    global $quick_paypal_payments_fs;
     /*
      * Values can come from the visitor, through the ?reference= and ?coupon=
      * prefill link or a resubmitted form, so they are escaped here. A quote in
@@ -3960,9 +3235,6 @@ function qpp_nice_label(
      * the wp_kses() the whole form goes through.
      */
     $class = '';
-    if ( $name == 'datepicker' ) {
-        $class = ' class="qpp-datepicker"';
-    }
     if ( $type == 'text' ) {
         $v = ( $value == $label ? '' : $value );
         switch ( $labelType ) {

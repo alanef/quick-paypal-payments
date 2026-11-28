@@ -137,23 +137,21 @@ function qpp_show_messages(  $id  ) {
         if ( false !== $message && is_array( $message ) ) {
             // phpcs:ignore WordPress.Security.NonceVerification.Missing -- Verified by check_admin_referer above.
             $selected = qpp_selected_payment_rows( wp_unslash( $_POST ), count( $message ) );
-            $result = qpp_mark_orders_paid( $message, $selected );
-            update_option( 'qpp_messages' . $id, $result['messages'], false );
+            $qpp_locked = array();
+            try {
+                $result = qpp_mark_orders_paid( $message, $selected );
+                if ( $result['marked'] ) {
+                    update_option( 'qpp_messages' . $id, $result['messages'], false );
+                }
+            } finally {
+            }
             /*
              * Settling by hand is a payment completing, so it earns the buyer the
              * same account an automatic confirmation would. On the free version
              * there is no listener, so this is the only route an order has to being
              * paid at all.
              */
-            foreach ( $result['settled'] as $index ) {
-                qpp_check_coupon( qpp_get_element( $result['messages'][$index], 'field6' ), $id );
-            }
             $send = qpp_get_stored_send( $id );
-            if ( qpp_should_create_user( $send, 'afterpayment' ) ) {
-                foreach ( $result['settled'] as $index ) {
-                    qpp_create_user( qpp_order_row_to_values( $result['messages'][$index] ), $send );
-                }
-            }
             if ( $result['marked'] ) {
                 qpp_admin_notice( sprintf( 
                     /* translators: %d is the number of payments marked as paid. */
@@ -279,8 +277,10 @@ function qpp_show_messages(  $id  ) {
             $unreconciled
          );
         $dashboard .= '<div class="notice notice-warning inline"><p>' . esc_html( $reconcile_note );
-        $cta = qpp_upgrade_cta();
-        $dashboard .= ' ' . esc_html__( 'Silver confirms payments automatically.', 'quick-paypal-payments' ) . ' <a href="' . esc_url( $cta['url'] ) . '">' . esc_html( $cta['label'] ) . '</a>';
+        if ( !qpp_has_plan( 'silver' ) ) {
+            $cta = qpp_upgrade_cta();
+            $dashboard .= ' ' . esc_html__( 'Silver confirms payments automatically.', 'quick-paypal-payments' ) . ' <a href="' . esc_url( $cta['url'] ) . '">' . esc_html( $cta['label'] ) . '</a>';
+        }
         $dashboard .= '</p></div>';
     }
     $dashboard .= '<form method="post" id="download_form" action="">';

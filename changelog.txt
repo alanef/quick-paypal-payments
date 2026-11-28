@@ -1,4 +1,13 @@
 == Changelog ==
+= Unreleased =
+* Changed: The free version now contains only free features; paid features come with the paid version.
+* Fixed: a coupon code is applied only on a form that has coupons switched on.
+* Fixed: a coupon's use limit now holds while orders are being paid. A use is held for an order from checkout until it is paid, or for 30 minutes if it is not, so the last use cannot go to two buyers at once. A payment that arrives after its hold lapsed and the use went elsewhere still completes, and is marked "over the use limit" on the Payment Records screen and in the CSV export. A buyer who goes back from PayPal and submits the form again keeps the use their earlier checkout held.
+* Fixed: a limited coupon whose uses have run out shows as expired under Coupons remaining, rather than as 0.
+* Fixed: on the coupon settings screen, ticking Expired on a coupon that was not already expired had no effect.
+* Fixed: saving the coupon settings no longer turns a coupon that ran out under an earlier version into one with no limit.
+* Fixed: where price lists are not offered, a list of prices in the shortcode charges its first price instead of being read as one large amount.
+
 = 6.0.7 =
 * Security: improved security
 * Thanks to Wordfence for a security report through the Wordfence Bug Bounty Program.

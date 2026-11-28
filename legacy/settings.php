@@ -446,7 +446,7 @@ function qpp_upgrade_cta() {
      * Trying is the smaller decision, and the Freemius trial runs on the top
      * plan so they see everything. Anyone else is sent to the plans page.
      */
-    $on_free = !$quick_paypal_payments_fs->is_plan_or_trial__premium_only( 'silver' );
+    $on_free = !qpp_has_plan( 'silver' );
     $trial_available = !$quick_paypal_payments_fs->is_trial() && !$quick_paypal_payments_fs->is_trial_utilized();
     if ( $on_free && $trial_available ) {
         return array(
@@ -495,8 +495,16 @@ function qpp_upgrade_box() {
         <p>' . esc_html( $cta['label'] ) . '</p>
         </a></div>';
     }
-    $upnext = 'Silver';
-    $upgives = __( 'payments confirmed automatically, the Auto Responder, postage and handling, creating a WordPress user when someone pays, and email and knowledge base support', 'quick-paypal-payments' );
+    if ( !qpp_has_plan( 'silver' ) ) {
+        $upnext = 'Silver';
+        $upgives = __( 'payments confirmed automatically, the Auto Responder, postage and handling, creating a WordPress user when someone pays, and email and knowledge base support', 'quick-paypal-payments' );
+    } elseif ( !qpp_has_plan( 'gold' ) ) {
+        $upnext = 'Gold';
+        $upgives = __( 'coupon codes, recurring payments, the range slider, donations mode and pre-set amounts', 'quick-paypal-payments' );
+    } else {
+        $upnext = 'Platinum';
+        $upgives = __( 'Stripe card payments, multiple products, the datepicker and Mailchimp', 'quick-paypal-payments' );
+    }
     return '<div class="qppupgrade"><a href="' . esc_url( $cta['url'] ) . '">
         <h3>' . sprintf( 
         /* translators: %s: plan name such as Silver. */
@@ -767,13 +775,20 @@ function qpp_setup(  $id  ) {
     <h2>' . esc_html__( 'Support', 'quick-paypal-payments' ) . '</h2>
     <p>' . esc_html__( 'First please check the knowledge base to see if a resolution to your issue is already documented', 'quick-paypal-payments' ) . '</p>
     <a href="https://fullworks.net/docs/quick-paypal-payments/" class="button" target="_blank" rel="noopener">' . esc_html__( 'Knowledge Base', 'quick-paypal-payments' ) . '</a>';
-    $content .= '<p>' . esc_html__( 'If you can not find an answer, for the free version please raise your support questions on the WordPress community forum', 'quick-paypal-payments' ) . '</p>
+    // Every paid plan gets email support. Free is pointed at the wordpress.org
+    // forum. There is no priority tier, so nothing here claims one.
+    if ( !qpp_has_plan( 'silver' ) ) {
+        $content .= '<p>' . esc_html__( 'If you can not find an answer, for the free version please raise your support questions on the WordPress community forum', 'quick-paypal-payments' ) . '</p>
 <a href="https://wordpress.org/support/plugin/quick-paypal-payments/" class="button" target="_blank" rel="noopener">' . esc_html__( 'WordPress Support Forum', 'quick-paypal-payments' ) . '</a>
 <p>' . sprintf( 
-        /* translators: %s: a link with the text "upgrade to a paid plan". */
-        esc_html__( 'If you require urgent or personal support please %s', 'quick-paypal-payments' ),
-        '<a href="' . esc_url( $quick_paypal_payments_fs->get_upgrade_url() ) . '" >' . esc_html__( 'upgrade to a paid plan', 'quick-paypal-payments' ) . '</a>'
-     ) . '</p>';
+            /* translators: %s: a link with the text "upgrade to a paid plan". */
+            esc_html__( 'If you require urgent or personal support please %s', 'quick-paypal-payments' ),
+            '<a href="' . esc_url( $quick_paypal_payments_fs->get_upgrade_url() ) . '" >' . esc_html__( 'upgrade to a paid plan', 'quick-paypal-payments' ) . '</a>'
+         ) . '</p>';
+    } else {
+        $content .= '<p>' . esc_html__( 'If you can not find an answer, please use the contact form here', 'quick-paypal-payments' ) . '</p>
+<a href="?page=quick-paypal-payments-contact" class="button">' . esc_html__( 'Contact', 'quick-paypal-payments' ) . '</a>';
+    }
     $content .= '</div>
     </div>';
     echo wp_kses( $content, qpp_allowed_html() );
@@ -1098,22 +1113,6 @@ function qpp_form_options(  $id  ) {
                 $check = '&nbsp;';
                 $input = '';
                 $options = qpp_upgrade_prompt( 'gold', esc_html__( 'Recurring payments', 'quick-paypal-payments' ) );
-                break;
-                $check = '<input  type="checkbox" name="userecurring"' . checked( $qpp['userecurring'], 'checked', false ) . ' value="checked" />';
-                $input = 'recurringblurb';
-                $checked = $qpp['userecurring'];
-                $options = '<p>' . esc_html__( 'Number of payments:', 'quick-paypal-payments' ) . ' <input type="text" style="width:2em;padding:2px" name="recurringhowmany" value="' . esc_attr( $qpp['recurringhowmany'] ) . '" /> ' . esc_html__( '(max 52 , min 2)', 'quick-paypal-payments' ) . '<br>
-            ' . esc_html__( 'Message:', 'quick-paypal-payments' ) . ' <input type="text" style="width:10em;padding:2px" name="every" value="' . esc_attr( $qpp['every'] ) . '" /></p>
-            <p><input type="radio" name="recurring" value="D"' . esc_attr( $D ) . ' /> 
-            <input type="text" style="width:6em;padding:2px" name="Dperiod" value="' . esc_attr( $qpp['Dperiod'] ) . '" /></p>
-            <p><input type="radio" name="recurring" value="W"' . esc_attr( $W ) . ' />
-             <input type="text" style="width:6em;padding:2px" name="Wperiod" value="' . esc_attr( $qpp['Wperiod'] ) . '" /></p>
-            <p><input type="radio" name="recurring" value="M"' . esc_attr( $M ) . ' /> 
-            <input type="text" style="width:6em;padding:2px" name="Mperiod" value="' . esc_attr( $qpp['Mperiod'] ) . '" /></p>
-            <p><input type="radio" name="recurring" value="Y"' . esc_attr( $Y ) . ' /> 
-            <input type="text" style="width:6em;padding:2px" name="Yperiod" value="' . esc_attr( $qpp['Yperiod'] ) . '" /></p>
-            <p><input  type="checkbox" name="variablerecurring"' . checked( $qpp['variablerecurring'], 'checked', false ) . ' value="checked" />&nbsp;' . esc_html__( 'Allow users to change number of payments.', 'quick-paypal-payments' ) . '</p>
-            <p><span style="color:red">' . esc_html__( 'WARNING!', 'quick-paypal-payments' ) . '</span> ' . esc_html__( 'Recurring payments only work if you have a Business or Premier account.', 'quick-paypal-payments' ) . '<br>' . esc_html__( 'Using recurring payments will disable some form fields.', 'quick-paypal-payments' ) . '</p>';
                 break;
             case 'field13':
                 $check = '<input  type="checkbox" name="useaddress"' . checked( $qpp['useaddress'], 'checked', false ) . ' value="checked" />';
@@ -1460,18 +1459,6 @@ function qpp_styles(  $id  ) {
     <input type="text" label="line margin" name="line_margin" value="' . esc_attr( $style['line_margin'] ) . '" /></td>
     </tr>
     <tr>';
-    if ( $qpp['usecoupon'] ) {
-        $content .= '<td colspan="2"><h2>' . esc_html__( 'Apply Coupon Button', 'quick-paypal-payments' ) . '</h2></td>
-    </tr>
-    <tr>
-    <td>' . esc_html__( 'Font Colour:', 'quick-paypal-payments' ) . ' </td>
-    <td><input type="text" class="qpp-color" label="coupon-colour" name="coupon-colour" value="' . esc_attr( $style['coupon-colour'] ) . '" /></td>
-    </tr>
-    <tr>
-    <td>' . esc_html__( 'Background:', 'quick-paypal-payments' ) . ' </td>
-    <td><input type="text" class="qpp-color" label="coupon-background" name="coupon-background" value="' . esc_attr( $style['coupon-background'] ) . '" /><br>' . esc_html__( 'Other settings are the same as the Submit Button', 'quick-paypal-payments' ) . '</td>
-    </tr>';
-    }
     $content .= '<tr>
     <td colspan="2"><h2>' . esc_html__( 'Other text content', 'quick-paypal-payments' ) . '</h2></td>
     </tr>
@@ -1558,43 +1545,6 @@ function qpp_styles(  $id  ) {
     <input class="button-secondary qpp-media-pick" type="button" data-target="#qpp_submit_button" data-title="' . esc_attr__( 'Submit button image', 'quick-paypal-payments' ) . '" value="' . esc_attr__( 'Choose image', 'quick-paypal-payments' ) . '" /></p>
     <p class="description">' . esc_html__( 'Leave blank for a text button styled with the settings above.', 'quick-paypal-payments' ) . '</p>
     </td></tr>';
-    if ( $qpp['use_slider'] ) {
-        $content .= '<tr>
-    <td colspan="2"><h2>' . esc_html__( 'Slider', 'quick-paypal-payments' ) . '</h2></td>
-    </tr>
-    <tr>
-    <td>' . esc_html__( 'Thickness', 'quick-paypal-payments' ) . '</td>
-    <td><input type="number" step = "0.125"  min="0.25" style="width:7em" label="input-border" name="slider-thickness" value="' . esc_attr( $style['slider-thickness'] ) . '" />em</td>
-    </tr>
-    <tr>
-    <td>' . esc_html__( 'Normal Background', 'quick-paypal-payments' ) . '</td>
-    <td><input type="text" class="qpp-color" label="input-border" name="slider-background" value="' . esc_attr( $style['slider-background'] ) . '" /></td>
-    </tr>
-    <tr>
-    <td>' . esc_html__( 'Revealed Background', 'quick-paypal-payments' ) . '</td>
-    <td><input type="text" class="qpp-color" label="input-border" name="slider-revealed" value="' . esc_attr( $style['slider-revealed'] ) . '" /></td>
-    </tr>
-    <tr>
-    <td>' . esc_html__( 'Handle Background', 'quick-paypal-payments' ) . '</td>
-    <td><input type="text" class="qpp-color" label="input-border" name="handle-background" value="' . esc_attr( $style['handle-background'] ) . '" /></td>
-    </tr>
-    <tr>
-    <td>' . esc_html__( 'Handle Border', 'quick-paypal-payments' ) . '</td>
-    <td><input type="text" class="qpp-color" label="input-border" name="handle-border" value="' . esc_attr( $style['handle-border'] ) . '" /></td>
-    </tr>
-    <tr>
-    <td>' . esc_html__( 'Corners', 'quick-paypal-payments' ) . '</td>
-    <td><input type="number"  style="width:4em" name="handle-corners" value="' . esc_attr( $style['handle-corners'] ) . '" />&nbsp;%</td>
-    </tr>
-    <tr>
-    <td>' . esc_html__( 'Output Size', 'quick-paypal-payments' ) . '</td>
-    <td><input type="text" style="width:5em" label="input-border" name="output-size" value="' . esc_attr( $style['output-size'] ) . '" /></td>
-    </tr>
-    <tr>
-    <td>' . esc_html__( 'Output Colour', 'quick-paypal-payments' ) . '</td>
-    <td><input type="text" class="qpp-color" label="input-border" name="output-colour" value="' . esc_attr( $style['output-colour'] ) . '" /></td>
-    </tr>';
-    }
     $content .= '</table>
 
     <h2>' . esc_html__( 'Custom CSS', 'quick-paypal-payments' ) . '</h2>
@@ -1885,40 +1835,6 @@ function qpp_error_page(  $id  ) {
 function qpp_integrations_page(  $id  ) {
     /** @var \Freemius $quick_paypal_payments_fs Freemius global object. */
     global $quick_paypal_payments_fs;
-    $entitled = $quick_paypal_payments_fs->is_plan_or_trial__premium_only( 'platinum' );
-    if ( $entitled && isset( $_POST['qpp_mailchimp_save'] ) && check_admin_referer( "save_qpp" ) ) {
-        $list = array();
-        foreach ( array(
-            'enable',
-            'mailchimpoptin',
-            'mailchimpkey',
-            'mailchimplistid'
-        ) as $item ) {
-            // An unticked checkbox is absent from the post, which means off.
-            $list[$item] = ( isset( $_POST[$item] ) ? sanitize_text_field( wp_unslash( $_POST[$item] ) ) : '' );
-        }
-        update_option( 'qpp_mailinglist', $list );
-        qpp_admin_notice( esc_html__( 'The Mailchimp settings have been updated.', 'quick-paypal-payments' ) );
-    }
-    if ( $entitled && isset( $_POST['qpp_mailchimp_reset'] ) && check_admin_referer( "save_qpp" ) ) {
-        delete_option( 'qpp_mailinglist' );
-        qpp_admin_notice( esc_html__( 'The Mailchimp settings have been reset.', 'quick-paypal-payments' ) );
-    }
-    if ( $quick_paypal_payments_fs->is_plan_or_trial__premium_only( 'silver' ) && isset( $_POST['qpp_createuser_save'] ) && check_admin_referer( "save_qpp" ) ) {
-        // Read, change one key, write. This option holds the whole Send Options
-        // screen, so rebuilding it from this form's post would erase the rest.
-        $send = get_option( 'qpp_send' . $id );
-        if ( !is_array( $send ) ) {
-            $send = array();
-        }
-        $send['createuser'] = ( isset( $_POST['createuser'] ) ? 'checked' : '' );
-        // Run through the same guard the account creation uses, so a role that
-        // is not on the list cannot be posted straight into the option.
-        $send['createuserwhen'] = ( 'aftersubmission' === qpp_get_element( $_POST, 'createuserwhen' ) ? 'aftersubmission' : 'afterpayment' );
-        $send['createuserrole'] = qpp_creatable_role( ( isset( $_POST['createuserrole'] ) ? sanitize_key( wp_unslash( $_POST['createuserrole'] ) ) : '' ) );
-        update_option( 'qpp_send' . $id, $send );
-        qpp_admin_notice( esc_html__( 'The account creation setting has been updated.', 'quick-paypal-payments' ) );
-    }
     $send = qpp_get_stored_send( $id );
     $list = qpp_get_stored_mailinglist();
     $connected = 'checked' === $list['enable'] && !empty( $list['mailchimpkey'] );
@@ -1935,24 +1851,8 @@ function qpp_integrations_page(  $id  ) {
         </span>
       </div>
       <div style="padding:20px 24px;">';
-    if ( !$entitled ) {
-        $content .= '<p>' . qpp_upgrade_prompt( 'platinum', 'Mailchimp' ) . '</p>
+    $content .= '<p>' . qpp_upgrade_prompt( 'platinum', 'Mailchimp' ) . '</p>
         <p class="description">' . esc_html__( 'Buyers who tick the opt-in box on your form are added to your audience automatically, with their first name, last name and email address.', 'quick-paypal-payments' ) . '</p>';
-    } else {
-        $status = ( $connected ? '<span style="color:#008a20;font-weight:600;">' . esc_html__( 'Connected', 'quick-paypal-payments' ) . '</span>' : '<span style="color:#8c8f94;">' . esc_html__( 'Not connected', 'quick-paypal-payments' ) . '</span>' );
-        $content .= '<p>' . esc_html__( 'Status', 'quick-paypal-payments' ) . ': ' . $status . '</p>
-        <p>' . esc_html__( 'Your form must collect an email address, and show the opt-in checkbox, for anyone to be added. The fields sent are EMAIL, FNAME and LNAME.', 'quick-paypal-payments' ) . '</p>
-        <p><a href="https://fullworksplugins.com/docs/quick-paypal-payments/pro-features-quick-paypal-payments/mailchhimp-setup/" target="_blank" rel="noopener">' . esc_html__( 'Help setting up Mailchimp', 'quick-paypal-payments' ) . '</a></p>
-        <form method="post" action="">
-        <p><input type="checkbox" name="enable"' . checked( $list['enable'], 'checked', false ) . ' value="checked" /> ' . esc_html__( 'Enable Mailchimp data collection.', 'quick-paypal-payments' ) . '</p>
-        <p>' . esc_html__( 'Opt-in message shown on the form', 'quick-paypal-payments' ) . '<br><input type="text" style="width:100%" name="mailchimpoptin" value="' . esc_attr( $list['mailchimpoptin'] ) . '" /></p>
-        <p>' . esc_html__( 'API key', 'quick-paypal-payments' ) . '<br><input type="password" autocomplete="new-password" style="width:100%" name="mailchimpkey" value="' . esc_attr( $list['mailchimpkey'] ) . '" /></p>
-        <p>' . esc_html__( 'Audience (list) ID', 'quick-paypal-payments' ) . '<br><input type="text" style="width:100%" name="mailchimplistid" value="' . esc_attr( $list['mailchimplistid'] ) . '" /></p>
-        <p><input type="submit" name="qpp_mailchimp_save" class="button-primary" value="' . esc_attr__( 'Save Changes', 'quick-paypal-payments' ) . '" />
-        <input type="submit" name="qpp_mailchimp_reset" class="button-secondary" value="' . esc_attr__( 'Reset', 'quick-paypal-payments' ) . '" onclick="return window.confirm( \'' . esc_js( __( 'Are you sure you want to reset the Mailchimp settings?', 'quick-paypal-payments' ) ) . '\' );" /></p>';
-        $content .= wp_nonce_field( "save_qpp" );
-        $content .= '</form>';
-    }
     $content .= '</div>
     </div>';
     $form_label = ( '' === $id ? esc_html__( 'the default form', 'quick-paypal-payments' ) : $id );
@@ -1983,373 +1883,18 @@ function qpp_stripe_page() {
     /** @var \Freemius $quick_paypal_payments_fs Freemius global object. */
     global $quick_paypal_payments_fs;
     qpp_upgrade_page( 'platinum', esc_html__( 'Stripe Checkout', 'quick-paypal-payments' ) );
-    return;
-    /*
-     * The Stripe code is required at plugin load behind can_use_premium_code(),
-     * while this page is gated on the platinum plan. Two conditions guarding the
-     * same code, so if they ever disagree this page would fatal on a call to an
-     * undefined function. Say so instead.
-     */
-    if ( !function_exists( 'qpp_stripe_webhook_url' ) ) {
-        echo wp_kses( '<div class="qpp-settings"><div class="qpp-options"><h2>' . esc_html__( 'Stripe Checkout', 'quick-paypal-payments' ) . '</h2>' . '<p>' . esc_html__( 'The Stripe code is not loaded on this install. Reactivate your licence, then reload this page.', 'quick-paypal-payments' ) . '</p>' . '</div></div>', qpp_allowed_html() );
-        return;
-    }
-    if ( isset( $_POST['Submit'] ) && check_admin_referer( "save_qpp" ) ) {
-        $stripe = qpp_get_stored_stripe();
-        foreach ( array('enable', 'secret_key', 'webhook_secret') as $item ) {
-            // An unticked checkbox is absent from the post, which means off.
-            $stripe[$item] = ( isset( $_POST[$item] ) ? sanitize_text_field( wp_unslash( $_POST[$item] ) ) : '' );
-        }
-        update_option( 'qpp_stripe', $stripe );
-        qpp_admin_notice( esc_html__( 'The Stripe settings have been updated.', 'quick-paypal-payments' ) );
-    }
-    $stripe = qpp_get_stored_stripe();
-    $content = '<div class="qpp-settings"><div class="qpp-options">
-    <h2>' . esc_html__( 'Stripe Checkout', 'quick-paypal-payments' ) . '</h2>
-    <p>' . esc_html__( 'Take card payments through Stripe instead of PayPal. The customer pays on a page hosted by Stripe, so no card details ever reach your site.', 'quick-paypal-payments' ) . '</p>
-    <form method="post" action="">
-    <p><input type="checkbox" name="enable"' . checked( $stripe['enable'], 'checked', false ) . ' value="checked" /> ' . esc_html__( 'Use Stripe for this site\'s payment forms.', 'quick-paypal-payments' ) . '</p>
-    <p>' . esc_html__( 'Secret key', 'quick-paypal-payments' ) . '<br><input type="password" autocomplete="new-password" style="width:100%" name="secret_key" value="' . esc_attr( $stripe['secret_key'] ) . '" /></p>
-    <p class="description">' . esc_html__( 'From Stripe, Developers, API keys. Starts sk_live_ or sk_test_.', 'quick-paypal-payments' ) . '</p>
-    <p>' . esc_html__( 'Webhook signing secret', 'quick-paypal-payments' ) . '<br><input type="password" autocomplete="new-password" style="width:100%" name="webhook_secret" value="' . esc_attr( $stripe['webhook_secret'] ) . '" /></p>
-    <p class="description">' . esc_html__( 'Starts whsec_. Without it payments cannot be confirmed, because there is no way to tell a real notification from a forged one.', 'quick-paypal-payments' ) . '</p>
-    <p><input type="submit" name="Submit" class="button-primary" value="' . esc_attr__( 'Save Changes', 'quick-paypal-payments' ) . '" /></p>';
-    $content .= wp_nonce_field( "save_qpp" );
-    $content .= '</form>
-    </div>
-    <div class="qpp-options" style="float:right">
-    <h2>' . esc_html__( 'Setting Stripe up', 'quick-paypal-payments' ) . '</h2>
-    <ol>
-    <li>' . esc_html__( 'In Stripe go to Developers, then Webhooks, and add an endpoint.', 'quick-paypal-payments' ) . '</li>
-    <li>' . esc_html__( 'Paste this URL as the endpoint:', 'quick-paypal-payments' ) . '<br><code>' . esc_url( qpp_stripe_webhook_url() ) . '</code></li>
-    <li>' . sprintf( 
-        /* translators: %s: the Stripe event name checkout.session.completed, in a code tag. */
-        esc_html__( 'Choose the event %s. Nothing else is needed.', 'quick-paypal-payments' ),
-        '<code>checkout.session.completed</code>'
-     ) . '</li>
-    <li>' . esc_html__( 'Copy the signing secret Stripe shows you into the box on the left.', 'quick-paypal-payments' ) . '</li>
-    <li>' . esc_html__( 'Copy your secret key from Developers, API keys.', 'quick-paypal-payments' ) . '</li>
-    </ol>
-    <p>' . esc_html__( 'Use your test keys first. A test payment appears in your payment list exactly as a live one would.', 'quick-paypal-payments' ) . '</p>
-    <p><strong>' . esc_html__( 'Recurring forms still go through PayPal.', 'quick-paypal-payments' ) . '</strong> ' . esc_html__( 'Stripe Checkout will not accept a subscription that stops after a set number of payments, so a recurring form falls back to PayPal rather than billing a customer open ended. One off payments on the same site still go through Stripe.', 'quick-paypal-payments' ) . '</p>
-    </div></div>';
-    echo wp_kses( $content, qpp_allowed_html() );
 }
 
 function qpp_ipn_page() {
     /** @var \Freemius $quick_paypal_payments_fs Freemius global object. */
     global $quick_paypal_payments_fs;
     qpp_upgrade_page( 'silver', esc_html__( 'Instant Payment Notification', 'quick-paypal-payments' ) );
-    return;
-    if ( isset( $_POST['Submit'] ) && check_admin_referer( "save_qpp" ) ) {
-        $options = array(
-            'ipn',
-            'paid',
-            'title',
-            'listener',
-            'deleterecord'
-        );
-        $ipn = array();
-        foreach ( $options as $item ) {
-            // An unticked checkbox is absent from the post, which means off.
-            $ipn[$item] = ( isset( $_POST[$item] ) ? stripslashes( $_POST[$item] ) : '' );
-            $ipn[$item] = sanitize_text_field( $ipn[$item] );
-        }
-        update_option( 'qpp_ipn', $ipn );
-        qpp_admin_notice( esc_html__( 'The IPN settings have been updated.', 'quick-paypal-payments' ) );
-    }
-    if ( isset( $_POST['Reset'] ) && check_admin_referer( "save_qpp" ) ) {
-        delete_option( 'qpp_ipn' );
-        qpp_admin_notice( esc_html__( 'The IPN settings have been reset.', 'quick-paypal-payments' ) );
-    }
-    $ipn = qpp_get_stored_ipn();
-    $content = '<div class="qpp-settings"><div class="qpp-options">
-	<h2>' . esc_html__( 'Instant Payment Notifications', 'quick-paypal-payments' ) . '</h2>
-    <p><b>' . esc_html__( 'Note:', 'quick-paypal-payments' ) . '</b> ' . sprintf( 
-        /* translators: %s: the heading "Setting IPN up in PayPal", in bold. */
-        esc_html__( 'IPN needs a PayPal Business or Premier account, and IPN must be switched on in that account. See %s alongside.', 'quick-paypal-payments' ),
-        '<b>' . esc_html__( 'Setting IPN up in PayPal', 'quick-paypal-payments' ) . '</b>'
-     ) . '</p>
-	<form method="post" action="">
-    <table>
-    <tr>
-    <td><input  type="checkbox" name="ipn"' . checked( $ipn['ipn'], 'checked', false ) . ' value="checked" /></td>
-    <td colspan="2"> ' . esc_html__( 'Enable IPN.', 'quick-paypal-payments' ) . '</td>
-    </tr>
-    <tr>
-    <td></td>
-    <td width ="40%">' . esc_html__( 'Payment Report Column header:', 'quick-paypal-payments' ) . '</td>
-    <td><input type="text"  style="width:100%" name="title" value="' . esc_attr( $ipn['title'] ) . '" /></td>
-    </tr>
-    <tr>
-    <td></td>
-    <td>' . esc_html__( 'Payment Complete Label:', 'quick-paypal-payments' ) . '</td>
-    <td><input type="text"  style="width:100%" name="paid" value="' . esc_attr( $ipn['paid'] ) . '" /></td>
-    </tr>
-    <tr>
-    <td></td>
-    <td>' . esc_html__( 'Third Party Listener URL (optional: advanced):', 'quick-paypal-payments' ) . '</td>
-    <td><input type="text"  style="width:100%" name="listener" value="' . esc_attr( qpp_get_element( $ipn, 'listener' ) ) . '" /></td>
-    </tr>
-    <tr>
-    <td><input  type="checkbox" name="deleterecord"' . checked( qpp_get_element( $ipn, 'deleterecord' ), 'checked', false ) . ' value="checked" /></td>
-    <td colspan="2"> ' . esc_html__( 'Delete record after payment.', 'quick-paypal-payments' ) . '</td>
-    </tr>
-    </table>
-    <p><input type="submit" name="Submit" class="button-primary" style="color: #FFF;" value="' . esc_attr__( 'Save Changes', 'quick-paypal-payments' ) . '" /> <input type="submit" name="Reset" class="button-primary" style="color: #FFF;" value="' . esc_attr__( 'Reset', 'quick-paypal-payments' ) . '" onclick="return window.confirm( \'' . esc_js( __( 'Are you sure you want to reset the IPN settings?', 'quick-paypal-payments' ) ) . '\' );"/></p>';
-    $content .= wp_nonce_field( "save_qpp" );
-    $content .= '</form>
-    <p>' . esc_html__( 'If you set a Listener URL above this plugin will not automatically handle IPN\'s, this is for advanced usage e.g. split IPN handling. If you haven\'t set an IPN listener URL above this is the one you need to get payment confirmation:', 'quick-paypal-payments' ) . '<pre>' . site_url( '/?qpp_ipn' ) . '</pre></p>
-    <p>' . sprintf( 
-        /* translators: 1: the word "Payments" in bold, the dashboard menu item, 2: a link with the text "click here". */
-        esc_html__( 'To check completed payments click on the %1$s link in your dashboard menu or %2$s.', 'quick-paypal-payments' ),
-        '<b>' . esc_html__( 'Payments', 'quick-paypal-payments' ) . '</b>',
-        '<a href="?page=quick-paypal-payments-messages">' . esc_html__( 'click here', 'quick-paypal-payments' ) . '</a>'
-     ) . '</p>
-    </div>
-    <div class="qpp-options" style="float:right;">
-    <h2>' . esc_html__( 'Setting IPN up in PayPal', 'quick-paypal-payments' ) . '</h2>
-    <p>' . esc_html__( 'PayPal have moved their IPN documentation more than once, so the steps are repeated here in full.', 'quick-paypal-payments' ) . '</p>
-    <ol>
-    <li>' . esc_html__( 'Log in to your PayPal account', 'quick-paypal-payments' ) . '</li>
-    <li>' . sprintf( 
-        /* translators: %s: the word "Business" in bold. */
-        esc_html__( 'You need a %s account. If yours is Personal, follow PayPal\'s instructions to upgrade it first', 'quick-paypal-payments' ),
-        '<b>' . esc_html__( 'Business', 'quick-paypal-payments' ) . '</b>'
-     ) . '</li>
-    <li>' . sprintf( 
-        /* translators: %s: a link with the text "Business profile -> Notifications -> Instant payment notifications". */
-        esc_html__( 'Go to %s', 'quick-paypal-payments' ),
-        '<a href="https://www.paypal.com/businessmanage/account/notifications" target="_blank">' . esc_html__( 'Business profile &rarr; Notifications &rarr; Instant payment notifications', 'quick-paypal-payments' ) . '</a>'
-     ) . '</li>
-    <li>' . sprintf(
-        /* translators: 1, 2, 3: the PayPal button names Manage, Update and Choose IPN Settings, in bold. */
-        esc_html__( 'Click %1$s (or %2$s, then %3$s)', 'quick-paypal-payments' ),
-        '<b>' . esc_html__( 'Manage', 'quick-paypal-payments' ) . '</b>',
-        '<b>' . esc_html__( 'Update', 'quick-paypal-payments' ) . '</b>',
-        '<b>' . esc_html__( 'Choose IPN Settings', 'quick-paypal-payments' ) . '</b>'
-    ) . '</li>
-    <li>' . esc_html__( 'Enter this Notification URL:', 'quick-paypal-payments' ) . '<pre>' . esc_url( site_url( '/?qpp_ipn' ) ) . '</pre></li>
-    <li>' . sprintf( 
-        /* translators: %s: the PayPal option name "Receive IPN messages (Enabled)", in bold. */
-        esc_html__( 'Select %s', 'quick-paypal-payments' ),
-        '<b>' . esc_html__( 'Receive IPN messages (Enabled)', 'quick-paypal-payments' ) . '</b>'
-     ) . '</li>
-    <li>' . sprintf( 
-        /* translators: %s: the button name "Save", in bold. */
-        esc_html__( 'Click %s', 'quick-paypal-payments' ),
-        '<b>' . esc_html__( 'Save', 'quick-paypal-payments' ) . '</b>'
-     ) . '</li>
-    </ol>
-    <p>' . sprintf( 
-        /* translators: %s: a link with the text "IPN history". */
-        esc_html__( 'To see what PayPal actually sent, and to resend it, open your %s. That is the first place to look if a payment has not been marked complete.', 'quick-paypal-payments' ),
-        '<a href="https://www.paypal.com/merchantnotification/ipn/history" target="_blank">' . esc_html__( 'IPN history', 'quick-paypal-payments' ) . '</a>'
-     ) . '</p>
-    <p>' . sprintf( 
-        /* translators: %s: a link with the text "IPN setup guide". */
-        esc_html__( 'PayPal\'s own reference is the %s.', 'quick-paypal-payments' ),
-        '<a href="https://developer.paypal.com/api/nvp-soap/ipn/IPNSetup/" target="_blank">' . esc_html__( 'IPN setup guide', 'quick-paypal-payments' ) . '</a>'
-     ) . '</p>
-    </div>
-    <div class="qpp-options" style="float:right;clear:right;">
-    <h2>' . esc_html__( 'IPN Simulation', 'quick-paypal-payments' ) . '</h2>
-    <p>' . esc_html__( 'IPN can be blocked or restricted by your server settings, theme or other plugins. The good news is you can simulate the notifications to check if all is working.', 'quick-paypal-payments' ) . '</p>
-    <p>' . esc_html__( 'To carry out a simulation:', 'quick-paypal-payments' ) . '</p>
-    <ol>
-    <li>' . sprintf( 
-        /* translators: %s: a link with the text "plugin setup page". */
-        esc_html__( 'Enable the PayPal Sandbox on the %s', 'quick-paypal-payments' ),
-        '<a href="?page=quick-paypal-payments&tab=setup">' . esc_html__( 'plugin setup page', 'quick-paypal-payments' ) . '</a>'
-     ) . '</li>
-    <li>' . esc_html__( 'Fill in and send your payment form (you do not need to make an actual payment)', 'quick-paypal-payments' ) . '</li>
-    <li>' . sprintf( 
-        /* translators: %s: a link with the text "Payments Report". */
-        esc_html__( 'Go to the %s and copy the long number in the last column from the payment you have just made', 'quick-paypal-payments' ),
-        '<a href="?page=quick-paypal-payments-messages">' . esc_html__( 'Payments Report', 'quick-paypal-payments' ) . '</a>'
-     ) . '</li>
-    <li>' . esc_html__( 'Go to the IPN simulation page:', 'quick-paypal-payments' ) . ' <a href="https://developer.paypal.com/dashboard/ipnSimulator" target="_blank">https://developer.paypal.com/dashboard/ipnSimulator</a></li>
-    <li>' . esc_html__( 'Login and enter the IPN listener URL', 'quick-paypal-payments' ) . '</li>
-    <li>' . esc_html__( 'Select \'Express Checkout\' from the drop down', 'quick-paypal-payments' ) . '</li>
-    <li>' . esc_html__( 'Scroll to the bottom of the page and enter the long number you copied at step 3 into the \'Custom\' field', 'quick-paypal-payments' ) . '</li>
-    <li>' . esc_html__( 'Click \'Send IPN\'. Scroll up the page and you should see an \'IPN Verified\' message.', 'quick-paypal-payments' ) . '</li>
-    <li>' . esc_html__( 'Go back to your Payments Report and refresh, you should now see the payment completed message', 'quick-paypal-payments' ) . '</li>
-    </ol>
-    </div>
-    </div>';
-    echo wp_kses( $content, qpp_allowed_html() );
 }
 
 function qpp_autoresponce_page(  $id  ) {
     /** @var \Freemius $quick_paypal_payments_fs Freemius global object. */
     global $quick_paypal_payments_fs;
     qpp_upgrade_page( 'silver', esc_html__( 'Auto Responder', 'quick-paypal-payments' ) );
-    return;
-    qpp_change_form_update();
-    $afterpayment = $aftersubmission = false;
-    if ( isset( $_POST['Submit'] ) && check_admin_referer( "save_qpp" ) ) {
-        $options = array(
-            'enable',
-            'whenconfirm',
-            'fromname',
-            'fromemail',
-            'subject',
-            'message',
-            'paymentdetails'
-        );
-        $auto = array();
-        foreach ( $options as $item ) {
-            // An unticked checkbox is absent from the post, which means off.
-            $auto[$item] = ( isset( $_POST[$item] ) ? wp_unslash( $_POST[$item] ) : '' );
-            $auto[$item] = ( is_string( $auto[$item] ) ? $auto[$item] : '' );
-        }
-        // The message is HTML mail; only a user trusted with unfiltered HTML may store any.
-        if ( !current_user_can( 'unfiltered_html' ) ) {
-            $auto['message'] = wp_kses_post( $auto['message'] );
-        }
-        foreach ( array(
-            'enable',
-            'whenconfirm',
-            'fromname',
-            'subject',
-            'paymentdetails'
-        ) as $item ) {
-            $auto[$item] = sanitize_text_field( $auto[$item] );
-        }
-        $auto['fromemail'] = sanitize_email( $auto['fromemail'] );
-        update_option( 'qpp_autoresponder' . $id, $auto );
-        if ( $id ) {
-            /* translators: %s: form name. */
-            qpp_admin_notice( sprintf( esc_html__( 'The autoresponder settings for %s have been updated.', 'quick-paypal-payments' ), $id ) );
-        } else {
-            qpp_admin_notice( esc_html__( 'The default form autoresponder settings have been updated.', 'quick-paypal-payments' ) );
-        }
-    }
-    if ( isset( $_POST['Reset'] ) && check_admin_referer( "save_qpp" ) ) {
-        delete_option( 'qpp_autoresponder' . $id );
-        if ( $id ) {
-            /* translators: %s: form name. */
-            qpp_admin_notice( sprintf( esc_html__( 'The autoresponder settings for the form called %s have been reset.', 'quick-paypal-payments' ), $id ) );
-        } else {
-            qpp_admin_notice( esc_html__( 'The default form autoresponder settings have been reset.', 'quick-paypal-payments' ) );
-        }
-    }
-    $qpp_setup = qpp_get_stored_setup();
-    $id = $qpp_setup['current'];
-    $qpp = qpp_get_stored_options( $id );
-    $auto = qpp_get_stored_autoresponder( $id );
-    ${$auto['whenconfirm']} = 'checked';
-    $message = $auto['message'];
-    $content = '<div class="qpp-settings"><div class="qpp-options" style="width:90%;">';
-    if ( $id ) {
-        /* translators: %s: form name. */
-        $content .= '<h2 style="color:#B52C00">' . sprintf( esc_html__( 'Autoresponse settings for %s', 'quick-paypal-payments' ), esc_html( $id ) ) . '</h2>';
-    } else {
-        $content .= '<h2 style="color:#B52C00">' . esc_html__( 'Default form autoresponse settings', 'quick-paypal-payments' ) . '</h2>';
-    }
-    $content .= qpp_change_form( $qpp_setup );
-    $content .= '<p>' . esc_html__( 'The auto responder sends a confirmation message to the Payer. Use the editor below to send links, images and anything else you normally add to a post or page.', 'quick-paypal-payments' ) . '</p>
-    <p class="description">' . sprintf( 
-        /* translators: %s: a link with the text "Form Settings". */
-        esc_html__( 'Note that the autoresponder only works if you collect an email address on the %s.', 'quick-paypal-payments' ),
-        '<a href="?page=quick-paypal-payments&tab=settings">' . esc_html__( 'Form Settings', 'quick-paypal-payments' ) . '</a>'
-     ) . '</p>
-    <p class="description">' . sprintf( 
-        /* translators: %s: a link with the text "Send Options". */
-        esc_html__( 'If you want to receive notification messages use the option on the %s tab.', 'quick-paypal-payments' ),
-        '<a href="?page=quick-paypal-payments&tab=send">' . esc_html__( 'Send Options', 'quick-paypal-payments' ) . '</a>'
-     ) . '</p>
-    <form method="post" action="">
-    <p><input type="checkbox" name="enable"' . checked( $auto['enable'], 'checked', false ) . ' value="checked" /> ' . esc_html__( 'Enable Auto Responder', 'quick-paypal-payments' ) . '</p> 
-    <p><input type="radio" name="whenconfirm" value="aftersubmission"' . checked( $auto['whenconfirm'], 'aftersubmission', false ) . ' /> ' . esc_html__( 'After submission to PayPal', 'quick-paypal-payments' ) . '<br>
-    <input type="radio" name="whenconfirm" value="afterpayment"' . checked( $auto['whenconfirm'], 'afterpayment', false ) . ' /> ' . sprintf( 
-        /* translators: %s: a link with the text "IPN". */
-        esc_html__( 'After payment (only works if %s is enabled)', 'quick-paypal-payments' ),
-        '<a href="?page=quick-paypal-payments&tab=ipn">' . esc_html__( 'IPN', 'quick-paypal-payments' ) . '</a>'
-     ) . '</p>
-    <p>' . esc_html__( 'From Name', 'quick-paypal-payments' ) . ' (<span class="description">' . sprintf( 
-        /* translators: %s: a link with the text "Site Title". */
-        esc_html__( 'Defaults to your %s if left blank.', 'quick-paypal-payments' ),
-        '<a href="' . get_admin_url() . 'options-general.php">' . esc_html__( 'Site Title', 'quick-paypal-payments' ) . '</a>'
-     ) . '</span>):<br>
-    <input type="text" style="width:50%" name="fromname" value="' . esc_attr( $auto['fromname'] ) . '" /></p>
-    <p>' . esc_html__( 'From Email', 'quick-paypal-payments' ) . ' (<span class="description">' . sprintf( 
-        /* translators: %s: a link with the text "PayPal email address". */
-        esc_html__( 'Defaults to your %s if left blank.', 'quick-paypal-payments' ),
-        '<a href="?page=quick-paypal-payments&tab=setup">' . esc_html__( 'PayPal email address', 'quick-paypal-payments' ) . '</a>'
-     ) . '</span>):<br>
-    <input type="text" style="width:50%" name="fromemail" value="' . esc_attr( $auto['fromemail'] ) . '" /></p>
-    <p>' . esc_html__( 'Subject', 'quick-paypal-payments' ) . '</p>
-    <input style="width:100%" type="text" name="subject" value="' . esc_attr( $auto['subject'] ) . '"/><br>
-    <p>' . esc_html__( 'Message Content', 'quick-paypal-payments' ) . '</p>';
-    echo wp_kses( $content, qpp_allowed_html() );
-    wp_editor( $message, 'message', $settings = array(
-        'textarea_rows' => '20',
-        'wpautop'       => false,
-    ) );
-    $personal_details = '<a href="?page=quick-paypal-payments&tab=address">' . esc_html__( 'personal details', 'quick-paypal-payments' ) . '</a>';
-    $content = '<p>' . esc_html__( 'You can use the following shortcodes in the message body:', 'quick-paypal-payments' ) . '</p>
-    <table>
-    <tr>
-    <th>' . esc_html__( 'Shortcode', 'quick-paypal-payments' ) . '</th>
-    <th>' . esc_html__( 'Replacement Text', 'quick-paypal-payments' ) . '</th>
-    </tr>
-    <tr>
-    <td>[firstname]</td>
-    <td>' . sprintf( 
-        /* translators: %s: a link with the text "personal details". */
-        esc_html__( 'The registrants first name if you are using the %s option.', 'quick-paypal-payments' ),
-        $personal_details
-     ) . '</td>
-    </tr>
-    <tr>
-    <td>[name]</td>
-    <td>' . sprintf( 
-        /* translators: %s: a link with the text "personal details". */
-        esc_html__( 'The registrants first and last name if you are using the %s option.', 'quick-paypal-payments' ),
-        $personal_details
-     ) . '</td>
-    </tr>
-    <tr>
-    <td>[reference]</td>
-    <td>' . esc_html__( 'The name of the item being purchased', 'quick-paypal-payments' ) . '</td>
-    </tr>
-    <tr>
-    <td>[amount]</td>
-    <td>' . esc_html__( 'The total amount to be paid without the currency symbol', 'quick-paypal-payments' ) . '</td>
-    </tr>
-    <tr>
-    <td>[fullamount]</td>
-    <td>' . esc_html__( 'The total amount to be paid with currency symbol', 'quick-paypal-payments' ) . '</td>
-    </tr>
-    <tr>
-    <td>[quantity]</td>
-    <td>' . esc_html__( 'The number of items purchased', 'quick-paypal-payments' ) . '</td>
-    </tr>
-    <tr>
-    <td>[option]</td>
-    <td>' . esc_html__( 'The option selected', 'quick-paypal-payments' ) . '</td>
-    </tr>
-    <tr>
-    <td>[stock]</td>
-    <td>' . esc_html__( 'The stock, SKU or item number', 'quick-paypal-payments' ) . '</td>
-    </tr>
-    <tr>
-    <td>[details]</td>
-    <td>' . esc_html__( 'The payment information (reference, quantity, options, stock number, amount)', 'quick-paypal-payments' ) . '</td>
-    </tr>
-    <tr>
-    <td>[multiple]</td>
-    <td>' . esc_html__( 'A table with the names and quantities of each item ordered (Platinum only)', 'quick-paypal-payments' ) . '</td>
-    </tr>
-    </table>
-    <p><input type="checkbox" name="paymentdetails"' . checked( $auto['paymentdetails'], 'checked', false ) . ' value="checked" /> ' . esc_html__( 'Add payment details to the message', 'quick-paypal-payments' ) . '</p> 
-    <p><input type="submit" name="Submit" class="button-primary" style="color: #FFF;" value="' . esc_attr__( 'Save Changes', 'quick-paypal-payments' ) . '" /> <input type="submit" name="Reset" class="button-primary" style="color: #FFF;" value="' . esc_attr__( 'Reset', 'quick-paypal-payments' ) . '" onclick="return window.confirm( \'' . esc_js( __( 'Are you sure you want to reset the auto responder settings?', 'quick-paypal-payments' ) ) . '\' );"/></p>';
-    $content .= wp_nonce_field( "save_qpp" );
-    $content .= '</form>
-    </div>
-    </div>';
-    echo wp_kses( $content, qpp_allowed_html() );
 }
 
 function qpp_address(  $id  ) {
@@ -2535,179 +2080,6 @@ function qpp_coupon_codes(  $id  ) {
     /** @var \Freemius $quick_paypal_payments_fs Freemius global object. */
     global $quick_paypal_payments_fs;
     qpp_upgrade_page( 'gold', esc_html__( 'Coupon Codes', 'quick-paypal-payments' ) );
-    return;
-    qpp_change_form_update();
-    if ( isset( $_POST['Submit'] ) && check_admin_referer( "save_qpp" ) ) {
-        $arr = array(
-            'couponnumber',
-            'couponget',
-            'duplicate',
-            'couponerror',
-            'couponexpired'
-        );
-        $coupon = array();
-        foreach ( $arr as $item ) {
-            if ( isset( $_POST[$item] ) ) {
-                $coupon[$item] = stripslashes( $_POST[$item] );
-                $coupon[$item] = sanitize_text_field( $coupon[$item] );
-            }
-        }
-        $options = array(
-            'code',
-            'coupontype',
-            'couponpercent',
-            'couponfixed',
-            'qty',
-            'expired'
-        );
-        $coupon['couponnumber'] = (int) qpp_get_element( $coupon, 'couponnumber', 0 );
-        if ( $coupon['couponnumber'] < 1 ) {
-            $coupon['couponnumber'] = 1;
-        }
-        for ($i = 1; $i <= $coupon['couponnumber']; $i++) {
-            foreach ( $options as $item ) {
-                if ( isset( $_POST[$item . $i] ) ) {
-                    $coupon[$item . $i] = stripslashes( sanitize_text_field( $_POST[$item . $i] ) );
-                } else {
-                    $coupon[$item . $i] = '';
-                }
-            }
-            if ( $coupon['qty' . $i] > 0 || $coupon['qty' . $i] === '' ) {
-                $coupon['expired' . $i] = false;
-            }
-            if ( !$coupon['coupontype' . $i] ) {
-                $coupon['coupontype' . $i] = 'percent' . $i;
-            }
-            if ( !$coupon['couponpercent' . $i] ) {
-                $coupon['couponpercent' . $i] = '10';
-            }
-            if ( !$coupon['couponfixed' . $i] ) {
-                $coupon['couponfixed' . $i] = '5';
-            }
-        }
-        update_option( 'qpp_coupon' . $id, $coupon );
-        if ( isset( $coupon['duplicate'] ) && $coupon['duplicate'] ) {
-            $qpp_setup = qpp_get_stored_setup();
-            $arr = explode( ",", $qpp_setup['alternative'] );
-            foreach ( $arr as $item ) {
-                update_option( 'qpp_coupon' . $item, $coupon );
-            }
-        }
-        qpp_admin_notice( esc_html__( 'The coupon settings have been updated.', 'quick-paypal-payments' ) );
-    }
-    if ( isset( $_POST['Reset'] ) && check_admin_referer( "save_qpp" ) ) {
-        delete_option( 'qpp_coupon' . $id );
-        qpp_admin_notice( esc_html__( 'The coupon settings have been reset.', 'quick-paypal-payments' ) );
-    }
-    $qpp_setup = qpp_get_stored_setup();
-    $id = $qpp_setup['current'];
-    $currency = qpp_get_stored_curr();
-    $currency = qpp_ensure_currency( $currency, $id );
-    $before = array(
-        'USD' => '&#x24;',
-        'CDN' => '&#x24;',
-        'EUR' => '&euro;',
-        'GBP' => '&pound;',
-        'JPY' => '&yen;',
-        'AUD' => '&#x24;',
-        'BRL' => 'R&#x24;',
-        'HKD' => '&#x24;',
-        'ILS' => '&#x20aa;',
-        'MXN' => '&#x24;',
-        'NZD' => '&#x24;',
-        'PHP' => '&#8369;',
-        'SGD' => '&#x24;',
-        'TWD' => 'NT&#x24;',
-        'TRY' => '&pound;',
-    );
-    $after = array(
-        'CZK' => 'K&#269;',
-        'DKK' => 'Kr',
-        'HUF' => 'Ft',
-        'MYR' => 'RM',
-        'NOK' => 'kr',
-        'PLN' => 'z&#322',
-        'RUB' => '&#1056;&#1091;&#1073;',
-        'SEK' => 'kr',
-        'CHF' => 'CHF',
-        'THB' => '&#3647;',
-    );
-    $b = '';
-    foreach ( $before as $item => $key ) {
-        if ( $item == $currency[$id] ) {
-            $b = $key;
-        }
-    }
-    $a = '';
-    foreach ( $after as $item => $key ) {
-        if ( $item == $currency[$id] ) {
-            $a = $key;
-        }
-    }
-    $coupon = qpp_get_stored_coupon( $id );
-    $content = '<div class="qpp-settings"><div class="qpp-options">';
-    if ( $id ) {
-        /* translators: %s: form name. */
-        $content .= '<h2>' . sprintf( esc_html__( 'Coupon codes for %s', 'quick-paypal-payments' ), esc_html( $id ) ) . '</h2>';
-    } else {
-        $content .= '<h2>' . esc_html__( 'Default form coupon codes', 'quick-paypal-payments' ) . '</h2>';
-    }
-    $content .= qpp_change_form( $qpp_setup );
-    $qpp = qpp_get_stored_options( $id );
-    $content .= qpp_field_status_notice(
-        (bool) $qpp['usecoupon'],
-        esc_html__( 'Coupon codes', 'quick-paypal-payments' ),
-        esc_html__( 'Coupon Code', 'quick-paypal-payments' ),
-        // Recurring forms take the field away rather than leaving it unticked,
-        // so saying it is switched off would send a merchant looking for a box
-        // that is not on the screen.
-        ( $qpp['userecurring'] ? esc_html__( 'A form set to take recurring payments cannot also take a coupon.', 'quick-paypal-payments' ) : '' )
-    );
-    $content .= '<form method="post" action="">
-    <p class="description"><strong>' . esc_html__( 'Note:', 'quick-paypal-payments' ) . '</strong> ' . esc_html__( 'Leave fields blank if you don\'t want to use them', 'quick-paypal-payments' ) . '</p>
-    <p>' . esc_html__( 'Number of Coupons:', 'quick-paypal-payments' ) . ' <input type="text" name="couponnumber" value="' . esc_attr( $coupon['couponnumber'] ) . '" style="width:4em"></p>
-    <table>
-    <tr><td>' . esc_html__( 'Code', 'quick-paypal-payments' ) . '</td><td>' . esc_html__( 'Percentage', 'quick-paypal-payments' ) . '</td><td>' . esc_html__( 'Fixed Amount', 'quick-paypal-payments' ) . '</td><td>' . esc_html__( 'Qty', 'quick-paypal-payments' ) . '<br>' . esc_html__( '(remaining / blank unlimited)', 'quick-paypal-payments' ) . '</td></tr>';
-    for ($i = 1; $i <= $coupon['couponnumber']; $i++) {
-        $percent = ( $coupon['coupontype' . $i] == 'percent' . $i ? 'checked' : '' );
-        $fixed = ( $coupon['coupontype' . $i] == 'fixed' . $i ? 'checked' : '' );
-        $content .= '<tr><td><input placeholder="' . esc_attr__( 'Enter Coupon Code', 'quick-paypal-payments' ) . '" type="text" name="code' . $i . '" value="' . esc_attr( qpp_get_element( $coupon, 'code' . $i ) ) . '" /></td>
-        <td><input type="radio" name="coupontype' . $i . '" value="percent' . $i . '" ' . esc_attr( $percent ) . ' />&nbsp;
-        <input type="text" style="width:4em;padding:2px" label="couponpercent' . $i . '" name="couponpercent' . $i . '" value="' . esc_attr( qpp_get_element( $coupon, 'couponpercent' . $i ) ) . '" /> %</td>
-        <td><input type="radio" name="coupontype' . $i . '" value="fixed' . $i . '" ' . esc_attr( $fixed ) . ' />&nbsp;' . $b . '&nbsp;
-        <input type="text" style="width:4em;padding:2px" label="couponfixed' . $i . '" name="couponfixed' . $i . '" value="' . esc_attr( qpp_get_element( $coupon, 'couponfixed' . $i ) ) . '" /> ' . $a . '</td>
-        <td><input type="text" style="width:3em;padding:2px" name="qty' . $i . '" value="' . esc_attr( qpp_get_element( $coupon, 'qty' . $i ) ) . '" /></td>
-                    <td><input type="checkbox" name="expired' . $i . '" value="' . esc_attr( qpp_get_element( $coupon, 'expired' . $i ) ) . '" ' . checked( qpp_get_element( $coupon, 'expired' . $i ), '1', false ) . ' /></td></tr>
-    </tr>';
-    }
-    $content .= '</table>
-    <h2>' . esc_html__( 'Invalid Coupon Code Message', 'quick-paypal-payments' ) . '</h2>
-    <input id="couponerror" type="text" name="couponerror" value="' . esc_attr( $coupon['couponerror'] ) . '" /></p>
-    <h2>' . esc_html__( 'Expired Coupon Message', 'quick-paypal-payments' ) . '</h2>
-    <input id="couponexpired" type="text" name="couponexpired" value="' . esc_attr( $coupon['couponexpired'] ) . '" /></p>
-    <h2>' . esc_html__( 'Coupon Code Autofill', 'quick-paypal-payments' ) . '</h2>
-    <p>' . esc_html__( 'You can add coupon codes to URLs which will autofill the field. The URL format is: mysite.com/mypaymentpage/?coupon=code. The code you set will appear on the form with the following caption:', 'quick-paypal-payments' ) . '<br>
-    <input id="couponget" type="text" name="couponget" value="' . esc_attr( $coupon['couponget'] ) . '" /></p>
-    <h2>' . esc_html__( 'Clone Coupon Settings', 'quick-paypal-payments' ) . '</h2>
-    <p><input  type="checkbox" name="duplicate"' . checked( $coupon['duplicate'], 'checked', false ) . ' value="checked" /> ' . esc_html__( 'Duplicate coupon codes across all forms', 'quick-paypal-payments' ) . '</p>
-    <p><input type="submit" name="Submit" class="button-primary" style="color: #FFF;" value="' . esc_attr__( 'Save Changes', 'quick-paypal-payments' ) . '" /> <input type="submit" name="Reset" class="button-primary" style="color: #FFF;" value="' . esc_attr__( 'Reset', 'quick-paypal-payments' ) . '" onclick="return window.confirm( \'' . esc_js( __( 'Are you sure you want to reset the coupon codes?', 'quick-paypal-payments' ) ) . '\' );"/></p>';
-    $content .= wp_nonce_field( "save_qpp" );
-    $content .= '</form>
-    </div>
-    <div class="qpp-options" style="float:right;">
-    <h2>' . esc_html__( 'Coupon Check', 'quick-paypal-payments' ) . '</h2>
-    <p>' . esc_html__( 'Test your coupon codes.', 'quick-paypal-payments' ) . '</p>';
-    if ( $id ) {
-        $form = ' form="' . $id . '"';
-    }
-    $args = array(
-        'form'   => $id,
-        'id'     => '',
-        'amount' => '',
-    );
-    $content .= qpp_loop( $args, true );
-    $content .= qpp_examples_footer() . '</div></div>';
-    echo wp_kses( $content, qpp_allowed_html() );
 }
 
 function qpp_delete_everything() {
@@ -2780,6 +2152,7 @@ function qpp_change_form_update() {
 }
 
 function qpp_generate_csv() {
+    global $quick_paypal_payments_fs;
     $qpp_setup = qpp_get_stored_setup();
     if ( isset( $_POST['download_qpp_csv'] ) ) {
         check_admin_referer( 'qpp_download_form', 'qpp_download_form_nonce' );
@@ -2817,9 +2190,6 @@ function qpp_generate_csv() {
         }
         if ( $qpp['use_options'] ) {
             array_push( $headerrow, $qpp['optionlabel'] );
-        }
-        if ( $qpp['usecoupon'] ) {
-            array_push( $headerrow, $qpp['couponblurb'] );
         }
         if ( $qpp['use_message'] ) {
             array_push( $headerrow, $qpp['messagelabel'] );
@@ -2890,10 +2260,6 @@ function qpp_generate_csv() {
             if ( $qpp['use_options'] ) {
                 $value['field5'] = ( $value['field5'] != qpp_get_element( $qpp, 'optionlabel' ) ? $value['field5'] : '' );
                 array_push( $cells, $value['field5'] );
-            }
-            if ( $qpp['usecoupon'] ) {
-                $value['field6'] = ( $value['field6'] != qpp_get_element( $qpp, 'couponblurb' ) ? $value['field6'] : '' );
-                array_push( $cells, $value['field6'] );
             }
             if ( $qpp['use_message'] ) {
                 $value['field19'] = ( $value['field19'] != qpp_get_element( $qpp, 'messagelabel' ) ? $value['field19'] : '' );
