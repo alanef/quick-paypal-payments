@@ -1,5 +1,5 @@
 == Changelog ==
-= Unreleased =
+= 6.1.0 =
 * Changed: The free version now contains only free features; paid features come with the paid version.
 * Fixed: a coupon code is applied only on a form that has coupons switched on.
 * Fixed: a coupon's use limit now holds while orders are being paid. When a buyer goes to PayPal with a limited coupon, their unpaid order on the Payment Records screen holds a use until it is paid, so the last use cannot go to two buyers at once, even from two windows of the same browser. While a coupon's remaining uses are all held, a buyer who submits it is stopped with "Coupon already redeemed" and can pay without it, rather than being sent to PayPal at a price the form did not show. The Coupons screen and Coupons remaining show how many uses unpaid orders are holding, since the count itself drops only when an order is paid. An abandoned order keeps its use until you delete it from Payment Records, which frees the use straight away. An order placed before this version that is paid after the uses ran out still completes, and is marked "over the use limit" on the Payment Records screen and in the CSV export.
