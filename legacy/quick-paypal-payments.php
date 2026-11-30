@@ -2805,7 +2805,8 @@ function qpp_messagetable(  $id, $email, $context = 'admin'  ) {
             } elseif ( $coupon['qty' . $i] === '' ) {
                 $coups .= '<p>' . esc_html( $coupon['code' . $i] ) . ' - unlimited</p>';
             } else {
-                $coups .= '<p>' . esc_html( $coupon['code' . $i] . ' - ' . $coupon['qty' . $i] ) . '</p>';
+                $qpp_held_note = '';
+                $coups .= '<p>' . esc_html( $coupon['code' . $i] . ' - ' . $coupon['qty' . $i] ) . (( '' !== $qpp_held_note ? ' (' . $qpp_held_note . ')' : '' )) . '</p>';
             }
         }
     }

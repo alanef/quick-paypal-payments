@@ -1,9 +1,9 @@
 <?php return array(
     'root' => array(
         'name' => 'fullworks/quick-paypal-payments',
-        'pretty_version' => '6.1.0-alpha.3',
-        'version' => '6.1.0.0-alpha3',
-        'reference' => 'd9105c7ab3fa86c9ea66e12ceeb49c5265d6e65d',
+        'pretty_version' => '6.1.0-alpha.4',
+        'version' => '6.1.0.0-alpha4',
+        'reference' => 'f5abd7326ed9f3978bc8bc54d407dbf6a44b049f',
         'type' => 'wordpress-plugin',
         'install_path' => __DIR__ . '/../../',
         'aliases' => array(),
@@ -40,9 +40,9 @@
             'dev_requirement' => false,
         ),
         'fullworks/quick-paypal-payments' => array(
-            'pretty_version' => '6.1.0-alpha.3',
-            'version' => '6.1.0.0-alpha3',
-            'reference' => 'd9105c7ab3fa86c9ea66e12ceeb49c5265d6e65d',
+            'pretty_version' => '6.1.0-alpha.4',
+            'version' => '6.1.0.0-alpha4',
+            'reference' => 'f5abd7326ed9f3978bc8bc54d407dbf6a44b049f',
             'type' => 'wordpress-plugin',
             'install_path' => __DIR__ . '/../../',
             'aliases' => array(),
